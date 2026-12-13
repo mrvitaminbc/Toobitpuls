@@ -3,9 +3,9 @@ import {
   Activity,
   BarChart3,
   Bell,
-  BookOpenCheck,
   CandlestickChart,
   Globe,
+  History,
   LayoutDashboard,
   Moon,
   Radar,
@@ -41,6 +41,7 @@ import type {
   JournalEntry,
   Language,
   MarketTicker,
+  PendingWatchSignal,
   ScannerOpportunity,
   ScannerSettings,
   Timeframe,
@@ -60,6 +61,11 @@ import { filterAlertsByMinProbability } from './utils/alerts';
 import { evaluateWatchlistRules } from './utils/customRules';
 import { formatPercent, formatPrice, formatTime } from './utils/formatters';
 import { getPairAssets } from './utils/futuresContracts';
+import {
+  reconcilePendingSignalsAndTriggers,
+  resolveSignalLifecycle,
+  type SignalLifecycleRecord,
+} from './utils/signalLifecycle';
 import { evaluateSignalQualification } from './utils/signalQualification';
 
 type ActiveTab = 'dashboard' | 'radar' | 'signals' | 'journal' | 'market' | 'analyzer' | 'alerts';
@@ -72,9 +78,11 @@ const DEFAULT_SETTINGS: ScannerSettings = {
   soundAlerts: true,
   browserAlerts: false,
   refreshSeconds: 20,
-  autoLogSignals: false,
+  autoLogSignals: true,
   autoTrackJournal: true,
   autoMoveBreakeven: true,
+  requireConfirmedClose: false,
+  requireBtcMacroAlign: false,
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -99,13 +107,13 @@ const BrandMark: React.FC = () => (
       width="25"
       height="25"
       rx="7"
-      className="fill-sky-500/12 stroke-sky-500/40"
+      className="fill-blue-600/12 stroke-blue-500/40"
       strokeWidth="1.2"
     />
     <path
       d="M5.5 15.5h4.2l2.4-6.2 3.3 9.4 2.6-5.2h4.5"
       fill="none"
-      stroke="#0EA5E9"
+      stroke="#3B82F6"
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
@@ -145,17 +153,41 @@ export default function App() {
         }
         localStorage.setItem('tp_settings_mtf_v2', '1');
       }
-      if (!localStorage.getItem('tp_settings_manual_journal_v3')) {
-        merged.autoLogSignals = false;
-        localStorage.setItem('tp_settings_manual_journal_v3', '1');
+      if (!localStorage.getItem('tp_settings_signal_history_v4')) {
+        merged.autoLogSignals = true;
+        localStorage.setItem('tp_settings_signal_history_v4', '1');
       }
     } catch {
       // Ignore storage restrictions
     }
     return merged;
   });
-  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>(() =>
-    readStorage<JournalEntry[]>('tp_journal', []),
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>(() => {
+    const raw = readStorage<JournalEntry[]>('tp_journal', []);
+    try {
+      if (!localStorage.getItem('tp_history_entry_trigger_v5')) {
+        const cleaned = raw.filter((e) => {
+          if (!e.autoLogged || e.status !== 'OPEN' || e.filledAt) return true;
+          if (!e.signalPrice || e.entryPrice <= 0) return true;
+          const unreached =
+            e.direction === 'LONG'
+              ? e.signalPrice > e.entryPrice * 1.0015
+              : e.signalPrice < e.entryPrice * 0.9985;
+          return !unreached;
+        });
+        localStorage.setItem('tp_history_entry_trigger_v5', '1');
+        return cleaned;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return raw;
+  });
+  const [pendingSignals, setPendingSignals] = useState<PendingWatchSignal[]>(() =>
+    readStorage<PendingWatchSignal[]>('tp_pending_signals', []),
+  );
+  const [dismissedSignalKeys, setDismissedSignalKeys] = useState<string[]>(() =>
+    readStorage<string[]>('tp_dismissed_signals', []),
   );
   const [customRules, setCustomRules] = useState<WatchlistAlertRule[]>(() =>
     readStorage<WatchlistAlertRule[]>('tp_custom_rules', []),
@@ -187,6 +219,7 @@ export default function App() {
 
   const prevAlertCountRef = useRef<number>(0);
   const autoLoggedKeysRef = useRef<Set<string>>(new Set());
+  const clientLifecycleRef = useRef<Map<string, SignalLifecycleRecord>>(new Map());
   const { playChime } = useSoundAlert();
   const t = translations[lang];
 
@@ -206,7 +239,7 @@ export default function App() {
 
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
-      themeColorMeta.setAttribute('content', isDark ? '#090D16' : '#FFFFFF');
+      themeColorMeta.setAttribute('content', isDark ? '#090C10' : '#FFFFFF');
     }
     const systemUi = (
       window as unknown as {
@@ -227,6 +260,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('tp_journal', JSON.stringify(journalEntries));
   }, [journalEntries]);
+
+  useEffect(() => {
+    localStorage.setItem('tp_pending_signals', JSON.stringify(pendingSignals));
+  }, [pendingSignals]);
+
+  useEffect(() => {
+    localStorage.setItem('tp_dismissed_signals', JSON.stringify(dismissedSignalKeys));
+  }, [dismissedSignalKeys]);
 
   useEffect(() => {
     localStorage.setItem('tp_custom_rules', JSON.stringify(customRules));
@@ -277,7 +318,21 @@ export default function App() {
           nextTickers.find((tk) => tk.symbol === 'BTC-SWAP-USDT')?.symbol ?? nextTickers[0].symbol;
         setSelectedSymbol(fallback);
       }
-      setOpportunities(scanData.opportunities || []);
+      const normalizedOpps = (scanData.opportunities || []).map((opp) => {
+        if (opp.direction === 'NEUTRAL') return opp;
+        if (opp.issuedAt && opp.validUntil) return opp;
+        const lifecycle = resolveSignalLifecycle(
+          clientLifecycleRef.current,
+          opp.symbol,
+          opp.timeframe,
+          opp.direction,
+          opp.analyzedAt || Date.now(),
+        );
+        return lifecycle
+          ? { ...opp, issuedAt: lifecycle.issuedAt, validUntil: lifecycle.validUntil }
+          : opp;
+      });
+      setOpportunities(normalizedOpps);
       if (Array.isArray(alertsData.alerts)) {
         setAlerts((prev) => {
           const serverIds = new Set(alertsData.alerts.map((a) => a.id));
@@ -414,33 +469,94 @@ export default function App() {
   }, [activeTab, selectedSymbol, analyzerTimeframe, fetchAnalysis]);
 
   useEffect(() => {
-    if (!settings.autoLogSignals || opportunities.length === 0) return;
+    if (!settings.autoLogSignals) {
+      if (pendingSignals.length > 0) setPendingSignals([]);
+      return;
+    }
+    if (opportunities.length === 0 && pendingSignals.length === 0) return;
+
     const candidates = opportunities.filter(
       (o) =>
         o.quoteVolume24h >= settings.minVolume24h &&
-        evaluateSignalQualification(o, { minCriteriaRequired: 5, minConfidence: 72 }).qualified,
+        evaluateSignalQualification(o, {
+          minCriteriaRequired: 5,
+          minConfidence: Math.max(55, settings.minConfidence),
+          requireConfirmedClose: Boolean(settings.requireConfirmedClose),
+          requireBtcMacroAlign: Boolean(settings.requireBtcMacroAlign),
+        }).qualified,
     );
-    if (candidates.length === 0) return;
 
-    setJournalEntries((prev) => {
-      const openKeys = new Set(
-        prev.filter((e) => e.status === 'OPEN').map((e) => `${e.symbol}-${e.timeframe}`),
-      );
-      const additions: JournalEntry[] = [];
-      for (const opp of candidates) {
-        const key = `${opp.symbol}-${opp.timeframe}`;
-        if (!openKeys.has(key) && !autoLoggedKeysRef.current.has(key)) {
-          const entry = createJournalFromOpportunity(opp, { autoLogged: true });
-          if (entry) {
-            autoLoggedKeysRef.current.add(key);
-            openKeys.add(key);
-            additions.push(entry);
-          }
-        }
+    const livePriceMap = new Map<string, number>();
+    for (const tk of tickers) {
+      if (tk.lastPrice > 0) livePriceMap.set(tk.symbol, tk.lastPrice);
+    }
+    for (const opp of opportunities) {
+      if (!livePriceMap.has(opp.symbol) && opp.lastPrice > 0) {
+        livePriceMap.set(opp.symbol, opp.lastPrice);
       }
-      return additions.length > 0 ? [...additions, ...prev].slice(0, 200) : prev;
+    }
+
+    const dismissedSet = new Set(dismissedSignalKeys);
+    const { nextPending, triggeredEntries } = reconcilePendingSignalsAndTriggers({
+      pendingList: pendingSignals,
+      candidates,
+      livePriceMap,
+      existingJournal: journalEntries,
+      dismissedSet,
+      now: Date.now(),
     });
-  }, [opportunities, settings.autoLogSignals, settings.minVolume24h]);
+
+    const pendingChanged =
+      nextPending.length !== pendingSignals.length ||
+      nextPending.some(
+        (p, idx) =>
+          p.key !== pendingSignals[idx]?.key ||
+          p.lastObservedPrice !== pendingSignals[idx]?.lastObservedPrice ||
+          p.optimalEntry !== pendingSignals[idx]?.optimalEntry,
+      );
+
+    if (pendingChanged) {
+      setPendingSignals(nextPending);
+    }
+
+    if (triggeredEntries.length > 0) {
+      setJournalEntries((prev) => {
+        const existingIds = new Set(prev.map((e) => e.id));
+        const openBaseKeys = new Set(
+          prev
+            .filter((e) => e.status === 'OPEN')
+            .map((e) => `${e.symbol}-${e.timeframe}-${e.direction}`),
+        );
+        const additions = triggeredEntries.filter((entry) => {
+          const baseKey = `${entry.symbol}-${entry.timeframe}-${entry.direction}`;
+          const lifecycleKey = `${baseKey}-${entry.issuedAt ?? entry.createdAt}`;
+          if (
+            existingIds.has(entry.id) ||
+            openBaseKeys.has(baseKey) ||
+            autoLoggedKeysRef.current.has(lifecycleKey)
+          ) {
+            return false;
+          }
+          autoLoggedKeysRef.current.add(lifecycleKey);
+          openBaseKeys.add(baseKey);
+          existingIds.add(entry.id);
+          return true;
+        });
+        return additions.length > 0 ? [...additions, ...prev].slice(0, 200) : prev;
+      });
+    }
+  }, [
+    opportunities,
+    tickers,
+    pendingSignals,
+    journalEntries,
+    dismissedSignalKeys,
+    settings.autoLogSignals,
+    settings.minVolume24h,
+    settings.minConfidence,
+    settings.requireConfirmedClose,
+    settings.requireBtcMacroAlign,
+  ]);
 
   useEffect(() => {
     if (tickers.length === 0) return;
@@ -574,10 +690,32 @@ export default function App() {
   };
 
   const handleDeleteJournal = (id: string) => {
+    const target = journalEntries.find((e) => e.id === id);
+    if (target) {
+      const baseKey = `${target.symbol}-${target.timeframe}-${target.direction}`;
+      const lifecycleKey = `${baseKey}-${target.issuedAt ?? target.createdAt}`;
+      setDismissedSignalKeys((prev) => {
+        const next = new Set(prev);
+        next.add(lifecycleKey);
+        if (target.status === 'OPEN') {
+          next.add(`${baseKey}-active`);
+        }
+        return Array.from(next).slice(-300);
+      });
+    }
     setJournalEntries((prev) => prev.filter((e) => e.id !== id));
   };
 
   const handleClearJournal = () => {
+    setDismissedSignalKeys((prev) => {
+      const next = new Set(prev);
+      for (const entry of journalEntries) {
+        const baseKey = `${entry.symbol}-${entry.timeframe}-${entry.direction}`;
+        next.add(`${baseKey}-${entry.issuedAt ?? entry.createdAt}`);
+        if (entry.status === 'OPEN') next.add(`${baseKey}-active`);
+      }
+      return Array.from(next).slice(-300);
+    });
     setJournalEntries([]);
     autoLoggedKeysRef.current.clear();
   };
@@ -607,6 +745,14 @@ export default function App() {
     return set;
   }, [journalEntries]);
 
+  const pendingEntrySymbols = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of pendingSignals) {
+      set.add(p.symbol);
+    }
+    return set;
+  }, [pendingSignals]);
+
   const liveSelectedTicker = useMemo(
     () => tickers.find((tk) => tk.symbol === selectedSymbol),
     [tickers, selectedSymbol],
@@ -619,9 +765,16 @@ export default function App() {
           evaluateSignalQualification(o, {
             minCriteriaRequired: 5,
             minConfidence: settings.minConfidence,
+            requireConfirmedClose: Boolean(settings.requireConfirmedClose),
+            requireBtcMacroAlign: Boolean(settings.requireBtcMacroAlign),
           }).qualified,
       ).length,
-    [filteredOpportunities, settings.minConfidence],
+    [
+      filteredOpportunities,
+      settings.minConfidence,
+      settings.requireConfirmedClose,
+      settings.requireBtcMacroAlign,
+    ],
   );
 
   const watchlistTickers = useMemo(() => {
@@ -652,7 +805,7 @@ export default function App() {
     { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
     { id: 'radar', label: t.navRadar, icon: Radar, count: filteredOpportunities.length || undefined },
     { id: 'signals', label: t.navSignals, icon: Activity, count: actionableSignalsCount || undefined },
-    { id: 'journal', label: t.navJournal, icon: BookOpenCheck, count: loggedOpenSymbols.size || undefined },
+    { id: 'journal', label: t.navJournal, icon: History, count: journalEntries.length || undefined },
     { id: 'market', label: t.navMarket, icon: BarChart3, count: tickers.length || undefined },
     { id: 'analyzer', label: t.navAnalyzer, icon: CandlestickChart },
   ];
@@ -662,9 +815,9 @@ export default function App() {
   return (
     <div className="min-h-screen tp-canvas text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Workspace Sidebar (lg+) */}
-      <aside className="hidden lg:flex lg:w-[244px] xl:w-[256px] shrink-0 flex-col sticky top-0 h-screen pt-safe pb-safe border-e border-slate-200/80 dark:border-slate-800/70 bg-white/88 dark:bg-[#090D16]/94 backdrop-blur-xl">
+      <aside className="hidden lg:flex lg:w-[244px] xl:w-[256px] shrink-0 flex-col sticky top-0 h-screen pt-safe pb-safe border-e border-slate-200 dark:border-slate-800/70 bg-white dark:bg-[#0A0E14]">
         {/* Brand Header */}
-        <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/70">
+        <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800/70">
           <button
             type="button"
             onClick={() => setActiveTab('dashboard')}
@@ -690,26 +843,21 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className={`relative w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-all whitespace-nowrap min-h-[40px] ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap min-h-[40px] ${
                       active
-                        ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/45 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-[#121924] hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute start-0 top-2 bottom-2 w-0.5 rounded-full bg-sky-500"
-                      />
-                    )}
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Icon className="w-4 h-4 shrink-0" />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {typeof item.count === 'number' && item.count > 0 && (
                       <span
+                        dir="ltr"
                         className={`font-mono-num text-[11px] font-semibold ${
-                          active ? 'text-sky-500' : 'text-slate-400 dark:text-slate-500'
+                          active ? 'text-blue-500' : 'text-slate-400 dark:text-slate-500'
                         }`}
                       >
                         {item.count}
@@ -724,24 +872,18 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveTab('alerts')}
                 aria-label={t.navAlerts}
-                className={`relative w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-all whitespace-nowrap min-h-[40px] ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap min-h-[40px] ${
                   activeTab === 'alerts'
-                    ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/45 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-[#121924] hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                {activeTab === 'alerts' && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute start-0 top-2 bottom-2 w-0.5 rounded-full bg-sky-500"
-                  />
-                )}
                 <span className="flex items-center gap-2.5 min-w-0">
                   <Bell className="w-4 h-4 text-amber-400 shrink-0" />
                   <span className="truncate">{t.navAlerts}</span>
                 </span>
                 {visibleAlerts.length > 0 && (
-                  <span className="font-mono-num text-[11px] font-bold text-amber-500">
+                  <span dir="ltr" className="font-mono-num text-[11px] font-bold text-amber-500">
                     ({visibleAlerts.length})
                   </span>
                 )}
@@ -769,7 +911,7 @@ export default function App() {
                       onClick={() => handleSelectSymbol(wt.symbol)}
                       className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors ${
                         isSel
-                          ? 'bg-sky-500/10 text-slate-900 dark:text-slate-100'
+                          ? 'bg-blue-500/10 text-slate-900 dark:text-slate-100'
                           : 'hover:bg-slate-100/80 dark:hover:bg-slate-800/45 text-slate-700 dark:text-slate-300'
                       }`}
                     >
@@ -794,15 +936,15 @@ export default function App() {
         </div>
 
         {/* Sidebar Footer Utilities */}
-        <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/70 space-y-2">
+        <div className="p-3 border-t border-slate-200 dark:border-slate-800/70 space-y-2">
           <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => setLang((l) => (l === 'fa' ? 'en' : 'fa'))}
               aria-label="Toggle language"
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 px-2 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-sky-500/40 whitespace-nowrap min-h-[36px]"
+              className="tp-well inline-flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500/50 whitespace-nowrap min-h-[36px]"
             >
-              <Globe className="w-3.5 h-3.5 text-sky-500" />
+              <Globe className="w-3.5 h-3.5 text-blue-500" />
               <span>{lang === 'fa' ? 'EN' : 'فارسی'}</span>
             </button>
 
@@ -811,7 +953,7 @@ export default function App() {
               onClick={() => setSettings((s) => ({ ...s, soundAlerts: !s.soundAlerts }))}
               aria-label={settings.soundAlerts ? t.soundOn : t.soundOff}
               title={settings.soundAlerts ? t.soundOn : t.soundOff}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 px-2 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-sky-500/40 whitespace-nowrap min-h-[36px]"
+              className="tp-well inline-flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500/50 whitespace-nowrap min-h-[36px]"
             >
               {settings.soundAlerts ? (
                 <Volume2 className="w-3.5 h-3.5 text-emerald-500" />
@@ -825,7 +967,7 @@ export default function App() {
               onClick={() => setIsDark((d) => !d)}
               aria-label={isDark ? t.lightMode : t.darkMode}
               title={isDark ? t.lightMode : t.darkMode}
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 px-2 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-sky-500/40 whitespace-nowrap min-h-[36px]"
+              className="tp-well inline-flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500/50 whitespace-nowrap min-h-[36px]"
             >
               {isDark ? (
                 <Sun className="w-3.5 h-3.5 text-amber-400" />
@@ -841,7 +983,7 @@ export default function App() {
       {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Command Bar (Single Clean Row) */}
-        <header className="sticky top-0 z-30 pt-safe border-b border-slate-200/80 dark:border-slate-800/70 bg-white/90 dark:bg-[#090D16]/88 backdrop-blur-xl">
+        <header className="sticky top-0 z-30 pt-safe border-b border-slate-200 dark:border-slate-800/75 bg-white/95 dark:bg-[#070A0F]/95 backdrop-blur-md">
           <div className="max-w-[1440px] mx-auto h-12 lg:h-14 px-3 sm:px-5 flex items-center justify-between gap-3">
             {/* Zone 1: Brand (mobile/tablet) + Live Stream Telemetry */}
             <div className="flex items-center gap-3 min-w-0">
@@ -869,12 +1011,12 @@ export default function App() {
                   <span>{sseConnected ? t.liveStreamOn : t.liveStreamWait}</span>
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono-num font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                  {tickers.length} {t.liveContracts}
+                <span className="font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  <span dir="ltr" className="font-mono-num">{tickers.length}</span> {t.liveContracts}
                 </span>
                 <span className="hidden md:inline" aria-hidden="true">·</span>
-                <span className="hidden md:inline font-mono-num whitespace-nowrap">
-                  {t.lastSync}: {formatTime(lastSyncAt)}
+                <span className="hidden md:inline whitespace-nowrap">
+                  {t.lastSync}: <span dir="ltr" className="font-mono-num">{formatTime(lastSyncAt)}</span>
                 </span>
                 {syncError && (
                   <span className="hidden xl:inline text-amber-500 font-medium truncate">
@@ -902,7 +1044,7 @@ export default function App() {
               )}
 
               <div
-                className="flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0D1320] p-0.5"
+                className="tp-well flex items-center rounded-lg p-0.5"
                 dir="ltr"
               >
                 {(['1h', '4h', '1d'] as Timeframe[]).map((tf) => (
@@ -915,7 +1057,7 @@ export default function App() {
                     }}
                     className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                       settings.timeframe === tf
-                        ? 'bg-sky-600 text-white shadow-xs'
+                        ? 'bg-blue-600 text-white'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
@@ -931,15 +1073,15 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveTab('alerts')}
                 aria-label={t.navAlerts}
-                className={`lg:hidden inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold whitespace-nowrap min-h-[34px] ${
+                className={`lg:hidden inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold whitespace-nowrap min-h-[36px] ${
                   activeTab === 'alerts'
-                    ? 'border-sky-500 bg-sky-600 text-white'
-                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1320] text-slate-700 dark:text-slate-200'
+                    ? 'border-blue-500 bg-blue-600 text-white'
+                    : 'tp-well text-slate-700 dark:text-slate-200'
                 }`}
               >
                 <Bell className="w-3.5 h-3.5 text-amber-400" />
                 {visibleAlerts.length > 0 && (
-                  <span className="font-mono-num text-[11px]">({visibleAlerts.length})</span>
+                  <span dir="ltr" className="font-mono-num text-[11px]">({visibleAlerts.length})</span>
                 )}
               </button>
 
@@ -947,7 +1089,7 @@ export default function App() {
                 type="button"
                 onClick={() => setLang((l) => (l === 'fa' ? 'en' : 'fa'))}
                 aria-label="Toggle language"
-                className="lg:hidden inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1320] px-2 py-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap min-h-[34px]"
+                className="lg:hidden tp-well inline-flex items-center justify-center rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap min-h-[36px]"
               >
                 {lang === 'fa' ? 'EN' : 'فا'}
               </button>
@@ -956,7 +1098,7 @@ export default function App() {
                 type="button"
                 onClick={() => setIsDark((d) => !d)}
                 aria-label={isDark ? t.lightMode : t.darkMode}
-                className="lg:hidden inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1320] p-1.5 text-slate-700 dark:text-slate-200 min-h-[34px] min-w-[34px]"
+                className="lg:hidden tp-well inline-flex items-center justify-center rounded-lg p-1.5 text-slate-700 dark:text-slate-200 min-h-[36px] min-w-[36px]"
               >
                 {isDark ? (
                   <Sun className="w-3.5 h-3.5 text-amber-400" />
@@ -969,7 +1111,7 @@ export default function App() {
                 type="button"
                 onClick={() => void handleScanNow()}
                 disabled={scanningNow}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 lg:px-4 lg:py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 min-h-[34px] lg:min-h-[38px] shadow-xs"
+                className="tp-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 lg:px-4 lg:py-2 text-xs font-semibold disabled:opacity-60 whitespace-nowrap shrink-0 min-h-[36px] lg:min-h-[38px]"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${scanningNow ? 'animate-spin' : ''}`} />
                 <span>{scanningNow ? t.scanning : t.scanNow}</span>
@@ -979,18 +1121,18 @@ export default function App() {
         </header>
 
         {/* Mobile Non-Sticky Timeframe + Stream Bar */}
-        <div className="md:hidden border-b border-slate-200/70 dark:border-slate-800/60 bg-white/60 dark:bg-[#090D16]/70 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-1.5 font-mono-num text-slate-500 dark:text-slate-400 min-w-0">
+        <div className="md:hidden border-b border-slate-200/80 dark:border-slate-800/60 bg-white/60 dark:bg-[#0A0E14]/90 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 min-w-0">
             <span className="font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-              {tickers.length} {t.liveContracts}
+              <span dir="ltr" className="font-mono-num">{tickers.length}</span> {t.liveContracts}
             </span>
             <span aria-hidden="true">·</span>
-            <span dir="ltr" className="whitespace-nowrap">
+            <span dir="ltr" className="font-mono-num whitespace-nowrap">
               {formatTime(lastSyncAt)}
             </span>
           </div>
           <div
-            className="flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0D1320] p-0.5"
+            className="tp-well flex items-center rounded-lg p-0.5"
             dir="ltr"
           >
             {(['1h', '4h', '1d'] as Timeframe[]).map((tf) => (
@@ -1003,7 +1145,7 @@ export default function App() {
                 }}
                 className={`px-2 py-0.5 rounded text-[11px] font-bold transition-colors ${
                   settings.timeframe === tf
-                    ? 'bg-sky-600 text-white'
+                    ? 'bg-blue-600 text-white'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
@@ -1030,6 +1172,7 @@ export default function App() {
               alerts={visibleAlerts}
               accuracy={alertAccuracy}
               journalEntries={journalEntries}
+              pendingSignalsCount={pendingSignals.length}
               watchlist={watchlist}
               loggedSymbols={loggedOpenSymbols}
               minVolume24h={settings.minVolume24h}
@@ -1060,8 +1203,23 @@ export default function App() {
             <SignalsView
               opportunities={filteredOpportunities}
               minConfidence={settings.minConfidence}
+              requireConfirmedClose={Boolean(settings.requireConfirmedClose)}
+              requireBtcMacroAlign={Boolean(settings.requireBtcMacroAlign)}
               lang={lang}
               loggedSymbols={loggedOpenSymbols}
+              pendingSymbols={pendingEntrySymbols}
+              onToggleConfirmedClose={() =>
+                setSettings((s) => ({
+                  ...s,
+                  requireConfirmedClose: !s.requireConfirmedClose,
+                }))
+              }
+              onToggleBtcMacroAlign={() =>
+                setSettings((s) => ({
+                  ...s,
+                  requireBtcMacroAlign: !s.requireBtcMacroAlign,
+                }))
+              }
               onSelectSymbol={handleSelectSymbol}
               onSelectSymbolWithAi={handleSelectSymbolWithAi}
               onLogSignal={handleLogOpportunity}
@@ -1071,6 +1229,7 @@ export default function App() {
           {activeTab === 'journal' && (
             <JournalView
               entries={journalEntries}
+              pendingSignals={pendingSignals}
               tickers={tickers}
               lang={lang}
               autoLogSignals={settings.autoLogSignals}
@@ -1156,7 +1315,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#090D16]/95 backdrop-blur-xl"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 pb-safe border-t border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#070A0F]/95 backdrop-blur-md"
       >
         <div className="h-14 grid grid-cols-5 items-center">
           {mobileNavItems.map((item) => {
@@ -1167,10 +1326,16 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
-                  active ? 'text-sky-500' : 'text-slate-500 dark:text-slate-400'
+                className={`relative min-h-[44px] h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
+                  active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 inset-x-4 h-[2px] bg-blue-500 rounded-b"
+                  />
+                )}
                 <Icon className="w-5 h-5" />
                 <span className="truncate max-w-full px-1">{item.label}</span>
               </button>

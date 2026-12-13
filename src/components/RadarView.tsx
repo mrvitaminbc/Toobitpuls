@@ -3,8 +3,8 @@ import {
   Activity,
   ArrowDownRight,
   ArrowUpRight,
-  BookOpenCheck,
   Flame,
+  History,
   LayoutGrid,
   Search,
   SlidersHorizontal,
@@ -141,13 +141,13 @@ export const RadarView: React.FC<RadarViewProps> = ({
     const { quoteAsset } = getPairAssets(opp.symbol);
     const isLogged = loggedSymbols?.has(opp.symbol);
     return (
-      <div
-        className={`relative overflow-hidden rounded-xl border p-4 flex flex-col justify-between gap-3 ${
-          isPump
-            ? 'border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.08] via-white/95 to-white/95 dark:via-[#0C121E] dark:to-[#0C121E]'
-            : 'border-rose-500/25 bg-gradient-to-br from-rose-500/[0.08] via-white/95 to-white/95 dark:via-[#0C121E] dark:to-[#0C121E]'
-        }`}
-      >
+      <div className="tp-panel relative overflow-hidden rounded-xl p-4 flex flex-col justify-between gap-3">
+        <div
+          aria-hidden="true"
+          className={`absolute inset-x-0 top-0 h-[2px] ${
+            isPump ? 'bg-emerald-500' : 'bg-rose-500'
+          }`}
+        />
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[11px] font-bold">
@@ -160,8 +160,8 @@ export const RadarView: React.FC<RadarViewProps> = ({
                 {isPump ? t.topPumpSpotlight : t.topDumpSpotlight}
               </span>
               <span className="text-slate-400" aria-hidden="true">·</span>
-              <span className="font-mono-num text-slate-500 dark:text-slate-400">
-                {opp.timeframe} · {t.confidence} {opp.confidence}%
+              <span dir="ltr" className="font-mono-num text-slate-500 dark:text-slate-400">
+                {opp.timeframe} · {opp.confidence}%
               </span>
             </div>
 
@@ -169,15 +169,16 @@ export const RadarView: React.FC<RadarViewProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectSymbol(opp.symbol)}
-                className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-slate-100 hover:text-sky-500 transition-colors"
+                className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-slate-100 hover:text-blue-500 transition-colors"
               >
                 {opp.baseAsset}
                 <span className="text-xs font-normal text-slate-400">/{quoteAsset}</span>
               </button>
-              <span className="font-mono-num text-sm font-semibold text-slate-700 dark:text-slate-200">
+              <span dir="ltr" className="font-mono-num text-sm font-semibold text-slate-700 dark:text-slate-200">
                 ${formatPrice(opp.lastPrice)}
               </span>
               <span
+                dir="ltr"
                 className={`font-mono-num text-xs font-semibold ${
                   opp.priceChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'
                 }`}
@@ -189,13 +190,14 @@ export const RadarView: React.FC<RadarViewProps> = ({
 
           <div className="text-end shrink-0">
             <div
+              dir="ltr"
               className={`text-2xl font-extrabold font-mono-num leading-none ${
                 isPump ? 'text-emerald-500' : 'text-rose-500'
               }`}
             >
               {prob}%
             </div>
-            <div className="mt-1 text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
+            <div dir="ltr" className="mt-1 text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
               Vol {opp.volumeRatio20}x
             </div>
           </div>
@@ -227,17 +229,17 @@ export const RadarView: React.FC<RadarViewProps> = ({
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
                   isLogged
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                    : 'border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500'
+                    : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500'
                 }`}
               >
-                <BookOpenCheck className="w-3.5 h-3.5" />
+                <History className="w-3.5 h-3.5" />
                 <span>{isLogged ? t.loggedDone : t.logToJournal}</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => onSelectSymbol(opp.symbol)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold hover:bg-sky-500 transition-colors whitespace-nowrap min-h-[34px]"
+              className="tp-btn-primary inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px]"
             >
               <Zap className="w-3.5 h-3.5" />
               <span>{t.analyzeBtn}</span>
@@ -272,7 +274,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
                 {stats.total}
               </div>
             </div>
-            <Activity className="w-4 h-4 text-sky-500/70 shrink-0" />
+            <Activity className="w-4 h-4 text-blue-500/75 shrink-0" />
           </div>
 
           <div className="p-4 flex items-center justify-between gap-3 border-b lg:border-b-0 lg:border-e border-slate-200/80 dark:border-slate-800/80">
@@ -319,7 +321,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
       <div className="flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-3">
         <div
           data-testid="radar-filter-rail"
-          className="flex items-center gap-1 p-1 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-[#0C121E]/85 overflow-x-auto w-full 2xl:w-auto"
+          className="tp-well flex items-center gap-1 p-1 rounded-xl overflow-x-auto w-full 2xl:w-auto"
         >
           {filterButtons.map((btn) => (
             <button
@@ -331,8 +333,8 @@ export const RadarView: React.FC<RadarViewProps> = ({
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
                 filter === btn.id
-                  ? 'bg-sky-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-[#151C28]'
               }`}
             >
               {btn.label}
@@ -352,7 +354,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
               }}
               placeholder={t.searchPlaceholder}
               aria-label={t.searchPlaceholder}
-              className="w-full rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C121E] ps-9 pe-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-sky-500 min-h-[40px]"
+              className="tp-well w-full rounded-xl ps-9 pe-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 min-h-[40px]"
             />
           </div>
 
@@ -363,18 +365,18 @@ export const RadarView: React.FC<RadarViewProps> = ({
             onClick={() => setShowScannerFilters((prev) => !prev)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px] ${
               showScannerFilters || activeAdvancedCount > 0
-                ? 'border-sky-500/60 bg-sky-500/10 text-sky-600 dark:text-sky-400'
-                : 'border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C121E] text-slate-700 dark:text-slate-200 hover:border-sky-500'
+                ? 'border-blue-500/60 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>{t.scannerFilterToggle}</span>
             {activeAdvancedCount > 0 && (
-              <span className="font-mono-num text-[11px] font-bold">({activeAdvancedCount})</span>
+              <span dir="ltr" className="font-mono-num text-[11px] font-bold">({activeAdvancedCount})</span>
             )}
           </button>
 
-          <div className="flex items-center gap-1 p-1 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C121E]">
+          <div className="tp-well flex items-center gap-1 p-1 rounded-xl">
             <button
               type="button"
               onClick={() => setViewMode('grid')}
@@ -382,7 +384,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
               title={t.viewCards}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[32px] ${
                 viewMode === 'grid'
-                  ? 'bg-slate-900 dark:bg-sky-600 text-white'
+                  ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
@@ -396,7 +398,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
               title={t.viewTable}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[32px] ${
                 viewMode === 'table'
-                  ? 'bg-slate-900 dark:bg-sky-600 text-white'
+                  ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
@@ -442,7 +444,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
               setQuery('');
               setAdvancedFilters(DEFAULT_ADVANCED_FILTERS);
             }}
-            className="mt-4 px-4 py-2 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-500 transition-colors"
+            className="tp-btn-primary mt-4 px-4 py-2 rounded-lg text-xs font-semibold transition-colors"
           >
             {t.resetFilters}
           </button>
@@ -453,7 +455,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse" data-testid="radar-grid">
               <thead>
-                <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/50 text-[11px] text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-[#090D14] text-[11px] text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-3 text-start font-semibold whitespace-nowrap">{t.colPair}</th>
                   <th className="py-3 px-3 text-end font-semibold whitespace-nowrap">{t.colPrice}</th>
                   <th className="py-3 px-3 text-end font-semibold whitespace-nowrap">{t.colChange24h}</th>
@@ -538,7 +540,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
                         <span className="text-slate-400 mx-1">/</span>
                         <span className="text-emerald-500">${formatPrice(item.tp1)}</span>
                       </td>
-                      <td className="py-2.5 px-3 text-end font-mono-num font-bold text-sky-500 whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-end font-mono-num font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap">
                         {item.confidence}%
                       </td>
                       <td className="py-2.5 px-3 text-end whitespace-nowrap">
@@ -551,7 +553,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
                               className={`px-2 py-1 rounded-md border text-[11px] font-semibold transition-colors ${
                                 isLogged
                                   ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500'
+                                  : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500'
                               }`}
                             >
                               {isLogged ? t.loggedDone : t.logToJournal}
@@ -560,7 +562,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectSymbol(item.symbol)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 dark:bg-sky-600 text-white text-[11px] font-semibold hover:bg-sky-500 transition-colors"
+                            className="tp-btn-primary inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors"
                           >
                             <Zap className="w-3 h-3" />
                             <span>{t.analyzeBtn}</span>
@@ -596,10 +598,10 @@ export const RadarView: React.FC<RadarViewProps> = ({
                   aria-hidden="true"
                   className={`absolute inset-x-0 top-0 h-[2px] ${
                     isBull
-                      ? 'bg-gradient-to-r from-emerald-500/80 via-emerald-400/40 to-transparent'
+                      ? 'bg-emerald-500'
                       : isBear
-                        ? 'bg-gradient-to-r from-rose-500/80 via-rose-400/40 to-transparent'
-                        : 'bg-gradient-to-r from-sky-500/50 via-slate-400/20 to-transparent'
+                        ? 'bg-rose-500'
+                        : 'bg-sky-500/70'
                   }`}
                 />
 
@@ -785,30 +787,38 @@ export const RadarView: React.FC<RadarViewProps> = ({
 
                 {/* Actionable Levels Strip + CTA */}
                 <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5">
-                  <div className="grid grid-cols-4 gap-1.5 text-[11px] font-mono-num">
+                  <div className="tp-well rounded-lg p-2.5 grid grid-cols-4 gap-1.5 text-[11px]">
                     <div>
                       <div className="text-slate-400">{t.entry}</div>
                       <div className="text-slate-800 dark:text-slate-200 font-semibold">
-                        ${formatPrice(item.optimalEntry)}
+                        <span className="font-mono-num">${formatPrice(item.optimalEntry)}</span>
                       </div>
                     </div>
                     <div>
                       <div className="text-slate-400">SL</div>
-                      <div className="text-rose-500 font-semibold">${formatPrice(item.stopLoss)}</div>
+                      <div className="text-rose-500 font-semibold">
+                        <span className="font-mono-num">${formatPrice(item.stopLoss)}</span>
+                      </div>
                     </div>
                     <div>
                       <div className="text-slate-400">TP1</div>
-                      <div className="text-emerald-500 font-semibold">${formatPrice(item.tp1)}</div>
+                      <div className="text-emerald-500 font-semibold">
+                        <span className="font-mono-num">${formatPrice(item.tp1)}</span>
+                      </div>
                     </div>
                     <div>
                       <div className="text-slate-400">TP2</div>
-                      <div className="text-emerald-400 font-semibold">${formatPrice(item.tp2)}</div>
+                      <div className="text-emerald-400 font-semibold">
+                        <span className="font-mono-num">${formatPrice(item.tp2)}</span>
+                      </div>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span className="font-mono-num whitespace-nowrap">
-                      {t.takerBuy}: {Math.round(item.takerBuyRatio * 100)}% · FR {formatFunding(item.fundingRate)}
+                    <span className="whitespace-nowrap">
+                      {t.takerBuy}:{' '}
+                      <span className="font-mono-num">{Math.round(item.takerBuyRatio * 100)}%</span>{' '}
+                      · <span className="font-mono-num">FR {formatFunding(item.fundingRate)}</span>
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0 ms-auto">
                       {onLogSignal && item.direction !== 'NEUTRAL' && (
@@ -819,17 +829,17 @@ export const RadarView: React.FC<RadarViewProps> = ({
                           className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap min-h-[32px] ${
                             isLogged
                               ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                              : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500'
+                              : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500'
                           }`}
                         >
-                          <BookOpenCheck className="w-3.5 h-3.5" />
+                          <History className="w-3.5 h-3.5" />
                           <span>{isLogged ? t.loggedDone : t.logToJournal}</span>
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => onSelectSymbol(item.symbol)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 text-white text-[11px] font-semibold hover:bg-slate-800 dark:hover:bg-sky-500 transition-colors whitespace-nowrap shrink-0 min-h-[32px]"
+                        className="tp-btn-primary inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[32px]"
                       >
                         <Zap className="w-3.5 h-3.5" />
                         <span>{t.analyzeBtn}</span>

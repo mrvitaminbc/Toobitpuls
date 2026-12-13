@@ -95,7 +95,7 @@ export const AiCryptoInsightCard: React.FC<AiCryptoInsightCardProps> = ({
   return (
     <div
       data-testid="ai-crypto-insight-card"
-      className="tp-panel rounded-xl p-4 space-y-3.5 bg-gradient-to-br from-sky-500/[0.04] via-transparent to-indigo-500/[0.03]"
+      className="tp-panel rounded-xl p-4 space-y-3.5"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200/80 dark:border-slate-800/80">
@@ -117,7 +117,7 @@ export const AiCryptoInsightCard: React.FC<AiCryptoInsightCardProps> = ({
           onClick={() => void runAnalysis(Boolean(report))}
           disabled={loading}
           data-testid="run-ai-analysis-btn"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-500 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 min-h-[34px]"
+          className="tp-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 min-h-[34px]"
         >
           {loading ? (
             <RefreshCw className="w-3.5 h-3.5 animate-spin" />

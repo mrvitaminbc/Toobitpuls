@@ -101,4 +101,24 @@ test('computeAlertAccuracySummary computes overall and per-grade win rates and M
   const gradeA = summary.byGrade.find((g) => g.grade === 'A');
   assert.equal(gradeAPlus?.winRatePct, 100);
   assert.equal(gradeA?.winRatePct, 0);
+  assert.ok(summary.calibration);
+  assert.equal(summary.calibration.adjustedMinConfidence >= 64, true);
 });
+
+test('computeAlertAccuracySummary calibration tightens threshold and penalizes losing grades on poor streaks', () => {
+  const start = 1_760_000_000_000;
+  const losingGradeB = Array.from({ length: 6 }, (_, i) =>
+    evaluateAlertOutcomeWithPrice(
+      initializeOutcomeFromAlert(makeAlert({ id: `b-${i}`, qualityGrade: 'B', timestamp: start + i * 1000 })),
+      96, // SL hit
+      start + i * 1000 + 5000,
+    ),
+  );
+  const summary = computeAlertAccuracySummary(losingGradeB);
+  assert.ok(summary.calibration);
+  assert.ok(summary.calibration.observedExpectancyR < 0);
+  assert.ok(summary.calibration.adjustedMinConfidence > 64);
+  assert.ok(summary.calibration.activePenaltyGrades.includes('B'));
+  assert.ok(summary.calibration.gradePenalties.B > 0);
+});
+

@@ -1,6 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpenCheck, Compass, Flame, Layers, RefreshCw, Star } from 'lucide-react';
-import { getDirectionLabel, getPhaseLabel, translations } from '../i18n/translations';
+import { BookOpenCheck, Compass, Flame, History, Layers, RefreshCw, Star } from 'lucide-react';
+import {
+  getAdaptiveRegimeLabel,
+  getBtcMacroRegimeLabel,
+  getDirectionLabel,
+  getLtfTriggerLabel,
+  getOiQuadrantLabel,
+  getPhaseLabel,
+  translations,
+} from '../i18n/translations';
 import type { AnalysisResult, Language, MarketTicker, Timeframe } from '../types/futures';
 import { formatCompactUsd, formatFunding, formatPercent, formatPrice, formatTime } from '../utils/formatters';
 import { getPairAssets } from '../utils/futuresContracts';
@@ -136,7 +144,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             type="button"
             onClick={onRefresh}
             aria-label="Refresh analysis"
-            className="tp-panel inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-sky-500/40 min-h-[40px]"
+            className="tp-panel inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500/40 min-h-[40px]"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -298,10 +306,10 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             </div>
 
             {/* Segment 4: Signal & Circular Confidence Gauge */}
-            <div className="p-4 flex flex-col justify-between gap-2 bg-gradient-to-br from-sky-500/[0.04] via-transparent to-transparent">
-              <div className="text-[11px] font-bold text-slate-400 pb-1.5 border-b border-slate-100 dark:border-slate-800/70 flex items-center justify-between gap-2">
+            <div className="p-4 flex flex-col justify-between gap-2 bg-slate-50/80 dark:bg-[#090D14]">
+              <div className="text-[11px] font-bold text-slate-400 pb-1.5 border-b border-slate-100 dark:border-[#1D2532] flex items-center justify-between gap-2">
                 <span>{t.telemSignalCat}</span>
-                <span className="font-mono-num text-slate-500 dark:text-slate-400">{t.confidence}</span>
+                <span className="text-slate-500 dark:text-slate-400">{t.confidence}</span>
               </div>
               <div className="flex items-center justify-between gap-3 flex-1">
                 <div className="min-w-0 flex-1 space-y-2">
@@ -335,6 +343,19 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                       {analysis.indicators.superTrendDir}
                     </span>
                   </div>
+                  {(analysis.adaptiveRegime || typeof analysis.calibratedWinProb === 'number') && (
+                    <div className="flex items-center justify-between gap-2 text-xs py-0.5">
+                      <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                        {t.calibratedProbLabel}
+                      </span>
+                      <span className="font-semibold text-sky-600 dark:text-sky-400 truncate">
+                        {analysis.adaptiveRegime ? `${getAdaptiveRegimeLabel(analysis.adaptiveRegime, lang)} · ` : ''}
+                        <span dir="ltr" className="font-mono-num font-bold">
+                          {analysis.calibratedWinProb ?? analysis.confidence}%
+                        </span>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <ConfidenceGauge
@@ -433,9 +454,150 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 </div>
               )}
 
+              {/* Institutional Precision & Cross-Exchange Matrix */}
+              {(analysis.macroContext || analysis.executionTiming || analysis.derivativesContext) && (
+                <div
+                  data-testid="institutional-diagnostics-card"
+                  className="tp-panel rounded-xl overflow-hidden"
+                >
+                  <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {t.instDiagnosticsTitle}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                      {analysis.adaptiveRegime && (
+                        <span className="font-semibold text-sky-600 dark:text-sky-400">
+                          {getAdaptiveRegimeLabel(analysis.adaptiveRegime, lang)}
+                        </span>
+                      )}
+                      {analysis.derivativesContext?.sourcesUsed && (
+                        <span dir="ltr" className="font-mono-num">
+                          · {analysis.derivativesContext.sourcesUsed.join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-slate-200/70 dark:divide-slate-800/80 text-xs">
+                    {/* Col 1: BTC Macro & Relative Strength */}
+                    <div className="p-3.5 space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-400">{t.btcMacroLabel}</div>
+                      {analysis.macroContext ? (
+                        <>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            {getBtcMacroRegimeLabel(analysis.macroContext.btcRegime, lang)}
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>{t.btcCorrLabel}</span>
+                            <span dir="ltr" className="font-mono-num font-semibold text-slate-700 dark:text-slate-200">
+                              {analysis.macroContext.corrWithBtc ?? '—'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>{t.relStrengthBtcLabel}</span>
+                            <span
+                              dir="ltr"
+                              className={`font-mono-num font-bold ${
+                                (analysis.macroContext.relStrengthVsBtcPct ?? 0) >= 0
+                                  ? 'text-emerald-500'
+                                  : 'text-rose-500'
+                              }`}
+                            >
+                              {typeof analysis.macroContext.relStrengthVsBtcPct === 'number'
+                                ? `${analysis.macroContext.relStrengthVsBtcPct >= 0 ? '+' : ''}${analysis.macroContext.relStrengthVsBtcPct}%`
+                                : '—'}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-slate-400">—</div>
+                      )}
+                    </div>
+
+                    {/* Col 2: Execution Timing & Anti-Wick */}
+                    <div className="p-3.5 space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-400">{t.ltfTriggerLabel}</div>
+                      {analysis.executionTiming ? (
+                        <>
+                          <div
+                            className={`font-bold ${
+                              analysis.executionTiming.ltf15mTrigger === 'CONFIRMED_TRIGGER'
+                                ? 'text-emerald-500'
+                                : analysis.executionTiming.ltf15mTrigger === 'COUNTER_LTF'
+                                  ? 'text-rose-500'
+                                  : 'text-amber-500'
+                            }`}
+                          >
+                            {getLtfTriggerLabel(analysis.executionTiming.ltf15mTrigger, lang)}
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>{t.closedBarLabel}</span>
+                            <span
+                              className={`font-semibold ${
+                                analysis.executionTiming.closedBarConfirmed ? 'text-emerald-500' : 'text-amber-500'
+                              }`}
+                            >
+                              {analysis.executionTiming.closedBarConfirmed ? t.toggleOn : t.toggleOff}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>{t.antiWickLabel} / {t.sweepQualityLabel}</span>
+                            <span
+                              dir="ltr"
+                              className={`font-mono-num font-semibold ${
+                                analysis.executionTiming.antiWickBlocked ? 'text-rose-500' : 'text-emerald-500'
+                              }`}
+                            >
+                              {analysis.executionTiming.antiWickBlocked ? 'BLOCK' : 'OK'} · {analysis.executionTiming.sweepQualityScore}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-slate-400">—</div>
+                      )}
+                    </div>
+
+                    {/* Col 3: Cross-Exchange Derivatives & OI Quadrant */}
+                    <div className="p-3.5 space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-400">{t.crossExchangeTitle}</div>
+                      {analysis.derivativesContext ? (
+                        <>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            {getOiQuadrantLabel(analysis.derivativesContext.oiPriceQuadrant, lang)}
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>{t.binanceTopLongLabel} / {t.bybitBuyRatioLabel}</span>
+                            <span dir="ltr" className="font-mono-num font-semibold text-slate-700 dark:text-slate-200">
+                              {typeof analysis.derivativesContext.binanceTopTraderLongRatio === 'number'
+                                ? `${Math.round(analysis.derivativesContext.binanceTopTraderLongRatio * 100)}%`
+                                : '—'}
+                              {' / '}
+                              {typeof analysis.derivativesContext.bybitBuyRatio === 'number'
+                                ? `${Math.round(analysis.derivativesContext.bybitBuyRatio * 100)}%`
+                                : '—'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>{t.okxLsRatioLabel} · {t.refSpreadBpsLabel}</span>
+                            <span dir="ltr" className="font-mono-num font-semibold text-slate-700 dark:text-slate-200">
+                              {analysis.derivativesContext.okxLongShortRatio ?? '—'} ·{' '}
+                              {typeof analysis.derivativesContext.referenceSpreadBps === 'number'
+                                ? `${analysis.derivativesContext.referenceSpreadBps} bps`
+                                : '—'}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-slate-400">—</div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Comprehensive Multi-Factor Verdict */}
               <div
-                className="tp-panel rounded-xl p-4 space-y-2.5 bg-gradient-to-br from-sky-500/[0.04] via-transparent to-transparent"
+                className="tp-panel rounded-xl p-4 space-y-2.5"
                 data-testid="comprehensive-conclusion"
               >
                 <div className="flex items-center gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-800/80">
@@ -574,41 +736,47 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   {lang === 'fa' ? analysis.summaryFa : analysis.summaryEn}
                 </p>
 
-                <div className="grid grid-cols-2 gap-3 text-xs font-mono-num">
+                <div className="tp-well rounded-lg p-3 grid grid-cols-2 gap-3 text-xs">
                   <div>
                     <div className="text-[11px] text-slate-400">{t.entryZone}</div>
                     <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
-                      ${formatPrice(analysis.tradePlan.entryZoneLow)} – ${formatPrice(analysis.tradePlan.entryZoneHigh)}
+                      <span className="font-mono-num">${formatPrice(analysis.tradePlan.entryZoneLow)} – ${formatPrice(analysis.tradePlan.entryZoneHigh)}</span>
                     </div>
                   </div>
                   <div>
                     <div className="text-[11px] text-slate-400">{t.optimalEntry}</div>
-                    <div className="mt-0.5 font-bold text-sky-600 dark:text-sky-400">
-                      ${formatPrice(analysis.tradePlan.optimalEntry)}
+                    <div className="mt-0.5 font-bold text-blue-600 dark:text-blue-400">
+                      <span className="font-mono-num">${formatPrice(analysis.tradePlan.optimalEntry)}</span>
                     </div>
                   </div>
                   <div>
                     <div className="text-[11px] text-slate-400">{t.stopLoss}</div>
                     <div className="mt-0.5 font-bold text-rose-600 dark:text-rose-400">
-                      ${formatPrice(analysis.tradePlan.stopLoss)} (-{analysis.tradePlan.slDistancePct}%)
+                      <span className="font-mono-num">${formatPrice(analysis.tradePlan.stopLoss)} (-{analysis.tradePlan.slDistancePct}%)</span>
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-slate-400">{t.tp1} (1:{analysis.tradePlan.riskReward1})</div>
+                    <div className="text-[11px] text-slate-400">
+                      {t.tp1} <span className="font-mono-num">(1:{analysis.tradePlan.riskReward1})</span>
+                    </div>
                     <div className="mt-0.5 font-bold text-emerald-600 dark:text-emerald-400">
-                      ${formatPrice(analysis.tradePlan.tp1)}
+                      <span className="font-mono-num">${formatPrice(analysis.tradePlan.tp1)}</span>
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-slate-400">{t.tp2} (1:{analysis.tradePlan.riskReward2})</div>
+                    <div className="text-[11px] text-slate-400">
+                      {t.tp2} <span className="font-mono-num">(1:{analysis.tradePlan.riskReward2})</span>
+                    </div>
                     <div className="mt-0.5 font-bold text-emerald-500">
-                      ${formatPrice(analysis.tradePlan.tp2)}
+                      <span className="font-mono-num">${formatPrice(analysis.tradePlan.tp2)}</span>
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-slate-400">{t.tp3} (1:{analysis.tradePlan.riskReward3})</div>
+                    <div className="text-[11px] text-slate-400">
+                      {t.tp3} <span className="font-mono-num">(1:{analysis.tradePlan.riskReward3})</span>
+                    </div>
                     <div className="mt-0.5 font-bold text-emerald-400">
-                      ${formatPrice(analysis.tradePlan.tp3)}
+                      <span className="font-mono-num">${formatPrice(analysis.tradePlan.tp3)}</span>
                     </div>
                   </div>
                 </div>
@@ -622,13 +790,14 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onLogSignal(analysis, Number(capital) || 1000, Number(riskPct) || 2)}
-                    className={`w-full py-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                    className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-semibold transition-colors min-h-[42px] ${
                       isLogged
                         ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                        : 'bg-sky-600 text-white hover:bg-sky-500'
+                        : 'tp-btn-primary'
                     }`}
                   >
-                    {isLogged ? t.loggedDone : t.logToJournal}
+                    <History className="w-3.5 h-3.5" />
+                    <span>{isLogged ? t.loggedDone : t.logToJournal}</span>
                   </button>
                 )}
 
@@ -648,7 +817,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                         min={10}
                         value={capital}
                         onChange={(e) => setCapital(e.target.value)}
-                        className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2.5 py-1.5 font-mono-num text-slate-900 dark:text-slate-100"
+                        className="tp-well w-full rounded-lg px-2.5 py-1.5 font-mono-num text-slate-900 dark:text-slate-100 min-h-[38px]"
                       />
                     </div>
                     <div>
@@ -663,7 +832,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                         step={0.5}
                         value={riskPct}
                         onChange={(e) => setRiskPct(e.target.value)}
-                        className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2.5 py-1.5 font-mono-num text-slate-900 dark:text-slate-100"
+                        className="tp-well w-full rounded-lg px-2.5 py-1.5 font-mono-num text-slate-900 dark:text-slate-100 min-h-[38px]"
                       />
                     </div>
                     <div>
@@ -677,40 +846,40 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                         max={50}
                         value={leverageInput}
                         onChange={(e) => setLeverageInput(e.target.value)}
-                        className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2.5 py-1.5 font-mono-num text-slate-900 dark:text-slate-100"
+                        className="tp-well w-full rounded-lg px-2.5 py-1.5 font-mono-num text-slate-900 dark:text-slate-100 min-h-[38px]"
                       />
                     </div>
                   </div>
 
                   {calcMetrics && (
-                    <div className="grid grid-cols-3 gap-2 pt-1 text-xs font-mono-num" data-testid="calc-outputs">
+                    <div className="tp-well rounded-lg p-3 grid grid-cols-3 gap-2 text-xs" data-testid="calc-outputs">
                       <div>
                         <div className="text-[11px] text-slate-400">{t.posSizeUsdt}</div>
-                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                        <div className="font-bold font-mono-num text-slate-900 dark:text-slate-100">
                           ${calcMetrics.posSizeUsd.toFixed(0)}
                         </div>
                       </div>
                       <div>
                         <div className="text-[11px] text-slate-400">{t.marginReq}</div>
-                        <div className="font-bold text-sky-600 dark:text-sky-400">
+                        <div className="font-bold font-mono-num text-blue-600 dark:text-blue-400">
                           ${calcMetrics.marginReqUsd.toFixed(1)}
                         </div>
                       </div>
                       <div>
                         <div className="text-[11px] text-slate-400">{t.maxLossUsd}</div>
-                        <div className="font-bold text-rose-500">-${calcMetrics.maxLossUsd.toFixed(1)}</div>
+                        <div className="font-bold font-mono-num text-rose-500">-${calcMetrics.maxLossUsd.toFixed(1)}</div>
                       </div>
                       <div>
                         <div className="text-[11px] text-slate-400">{t.profitTp1}</div>
-                        <div className="font-semibold text-emerald-500">+${calcMetrics.profitTp1.toFixed(1)}</div>
+                        <div className="font-semibold font-mono-num text-emerald-500">+${calcMetrics.profitTp1.toFixed(1)}</div>
                       </div>
                       <div>
                         <div className="text-[11px] text-slate-400">{t.profitTp2}</div>
-                        <div className="font-semibold text-emerald-500">+${calcMetrics.profitTp2.toFixed(1)}</div>
+                        <div className="font-semibold font-mono-num text-emerald-500">+${calcMetrics.profitTp2.toFixed(1)}</div>
                       </div>
                       <div>
                         <div className="text-[11px] text-slate-400">{t.profitTp3}</div>
-                        <div className="font-semibold text-emerald-400">+${calcMetrics.profitTp3.toFixed(1)}</div>
+                        <div className="font-semibold font-mono-num text-emerald-400">+${calcMetrics.profitTp3.toFixed(1)}</div>
                       </div>
                     </div>
                   )}
@@ -739,9 +908,23 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                       {t.orderBookTitle}
                     </h2>
-                    <span className="text-xs font-mono-num text-slate-500 shrink-0 whitespace-nowrap">
-                      {t.imbalance}: {analysis.orderBook.imbalanceRatio}x
-                    </span>
+                    <div className="flex items-center gap-2 text-xs shrink-0 whitespace-nowrap">
+                      {typeof analysis.orderBook.wallPersistencePct === 'number' && (
+                        <span
+                          className={`font-semibold ${
+                            analysis.orderBook.spoofWarning ? 'text-amber-500' : 'text-emerald-500'
+                          }`}
+                        >
+                          {analysis.orderBook.spoofWarning ? t.spoofAlertLabel : t.spoofCleanLabel}{' '}
+                          <span dir="ltr" className="font-mono-num">
+                            {analysis.orderBook.wallPersistencePct}%
+                          </span>
+                        </span>
+                      )}
+                      <span className="text-slate-500">
+                        {t.imbalance}: <span dir="ltr" className="font-mono-num">{analysis.orderBook.imbalanceRatio}x</span>
+                      </span>
+                    </div>
                   </div>
 
                   {/* Bid vs Ask Split Meter */}
@@ -759,26 +942,26 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     );
                   })()}
 
-                  <div className="grid grid-cols-2 gap-3 text-xs font-mono-num">
+                  <div className="grid grid-cols-2 gap-3 text-xs">
                     <div>
                       <div className="text-[11px] text-slate-400">{t.bidDepth}</div>
                       <div className="font-semibold text-emerald-500">
-                        {formatCompactUsd(analysis.orderBook.bidDepthUsd)}
+                        <span className="font-mono-num">{formatCompactUsd(analysis.orderBook.bidDepthUsd)}</span>
                       </div>
                       {analysis.orderBook.largestBidWall && (
                         <div className="text-[11px] text-slate-500">
-                          {t.largestBid}: ${formatPrice(analysis.orderBook.largestBidWall.price)}
+                          {t.largestBid}: <span className="font-mono-num">${formatPrice(analysis.orderBook.largestBidWall.price)}</span>
                         </div>
                       )}
                     </div>
                     <div>
                       <div className="text-[11px] text-slate-400">{t.askDepth}</div>
                       <div className="font-semibold text-rose-500">
-                        {formatCompactUsd(analysis.orderBook.askDepthUsd)}
+                        <span className="font-mono-num">{formatCompactUsd(analysis.orderBook.askDepthUsd)}</span>
                       </div>
                       {analysis.orderBook.largestAskWall && (
                         <div className="text-[11px] text-slate-500">
-                          {t.largestAsk}: ${formatPrice(analysis.orderBook.largestAskWall.price)}
+                          {t.largestAsk}: <span className="font-mono-num">${formatPrice(analysis.orderBook.largestAskWall.price)}</span>
                         </div>
                       )}
                     </div>
@@ -852,28 +1035,64 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 </div>
               )}
 
-              {/* Historical Klines Backtest + Trade Replay Log */}
+              {/* Historical Klines Backtest + Walk-Forward + Trade Replay Log */}
               <div className="tp-panel rounded-xl p-4 space-y-3" data-testid="analyzer-backtest-card">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 pb-2 border-b border-slate-200/80 dark:border-slate-800/80">
-                  {t.backtestTitle}
-                </h2>
-                <div className="grid grid-cols-2 gap-3 text-xs font-mono-num">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-800/80">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {t.backtestTitle}
+                  </h2>
+                  <span className="text-[11px] text-slate-400">{t.btFeesNote}</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
                     <div className="text-[11px] text-slate-400">{t.tradesCount}</div>
-                    <div className="font-bold text-slate-900 dark:text-slate-100">{analysis.backtest.tradesCount}</div>
+                    <div className="font-bold font-mono-num text-slate-900 dark:text-slate-100">{analysis.backtest.tradesCount}</div>
                   </div>
                   <div>
                     <div className="text-[11px] text-slate-400">{t.winRate}</div>
-                    <div className="font-bold text-sky-500">{analysis.backtest.winRatePct}%</div>
+                    <div className="font-bold font-mono-num text-sky-500">{analysis.backtest.winRatePct}%</div>
                   </div>
                   <div>
                     <div className="text-[11px] text-slate-400">{t.avgRr}</div>
-                    <div className="font-bold text-slate-900 dark:text-slate-100">{analysis.backtest.avgRr}</div>
+                    <div className="font-bold font-mono-num text-slate-900 dark:text-slate-100">{analysis.backtest.avgRr}</div>
                   </div>
                   <div>
                     <div className="text-[11px] text-slate-400">{t.netReturn}</div>
-                    <div className={`font-bold ${analysis.backtest.netReturnPct >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                    <div className={`font-bold font-mono-num ${analysis.backtest.netReturnPct >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
                       {formatPercent(analysis.backtest.netReturnPct)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-400">{t.btProfitFactor}</div>
+                    <div className="font-bold font-mono-num text-slate-900 dark:text-slate-100">
+                      {analysis.backtest.profitFactor ?? '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-400">{t.btExpectancyR}</div>
+                    <div
+                      dir="ltr"
+                      className={`font-bold font-mono-num ${(analysis.backtest.expectancyR ?? 0) >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}
+                    >
+                      {typeof analysis.backtest.expectancyR === 'number'
+                        ? `${analysis.backtest.expectancyR >= 0 ? '+' : ''}${analysis.backtest.expectancyR}R`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-400">{t.btMaxDrawdown}</div>
+                    <div dir="ltr" className="font-bold font-mono-num text-rose-500">
+                      {typeof analysis.backtest.maxDrawdownPct === 'number'
+                        ? `-${analysis.backtest.maxDrawdownPct}%`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-400">{t.btOosWinRate}</div>
+                    <div dir="ltr" className="font-bold font-mono-num text-sky-500">
+                      {typeof analysis.backtest.outOfSampleWinRatePct === 'number'
+                        ? `${analysis.backtest.outOfSampleWinRatePct}% (${analysis.backtest.outOfSampleTradesCount ?? 0})`
+                        : '—'}
                     </div>
                   </div>
                 </div>

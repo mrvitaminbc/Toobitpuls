@@ -1306,6 +1306,403 @@ function analyzeSmcAndChartPatterns(candles, rsiSeries, macdHistSeries) {
   };
 }
 
+// src/engine/institutionalQuant.ts
+function computeBtcMacroSnapshot(btcCandles1h, btcCandles4h) {
+  if (!btcCandles1h || btcCandles1h.length < 30) return null;
+  const closes = btcCandles1h.map((c) => c.close);
+  const lastIdx = closes.length - 1;
+  const lastPrice = closes[lastIdx];
+  const ema21 = calcEMA(closes, 21)[lastIdx] ?? lastPrice;
+  const ema50 = calcEMA(closes, Math.min(50, Math.max(21, Math.floor(closes.length * 0.7))))[lastIdx] ?? ema21;
+  const superTrend1h = calcSuperTrend(btcCandles1h, 10, 3);
+  const vwapArr = calcVWAPSeries(btcCandles1h, 48);
+  const vwap = vwapArr[lastIdx] ?? lastPrice;
+  const vwapDistPct = vwap > 0 ? (lastPrice - vwap) / vwap * 100 : 0;
+  const prev3 = closes[Math.max(0, lastIdx - 3)];
+  const move3Pct = prev3 > 0 ? (lastPrice - prev3) / prev3 * 100 : 0;
+  let score = 0;
+  score += ema21 > ema50 ? 22 : -22;
+  score += superTrend1h.direction === "BULLISH" ? 24 : -24;
+  score += vwapDistPct >= 0.15 ? 16 : vwapDistPct <= -0.15 ? -16 : 0;
+  score += clamp(move3Pct * 11, -20, 20);
+  if (btcCandles4h && btcCandles4h.length >= 25) {
+    const c4 = btcCandles4h.map((c) => c.close);
+    const e21_4 = calcEMA(c4, 21)[c4.length - 1] ?? c4[c4.length - 1];
+    const st4 = calcSuperTrend(btcCandles4h, 10, 3);
+    score += c4[c4.length - 1] > e21_4 ? 9 : -9;
+    score += st4.direction === "BULLISH" ? 9 : -9;
+  }
+  const btcScore = Math.round(clamp(score, -100, 100));
+  let btcRegime = "RANGE_CHOP";
+  if (btcScore >= 42 && vwapDistPct > -0.2 && move3Pct >= -0.3) {
+    btcRegime = "BULL_EXPANSION";
+  } else if (btcScore >= 16) {
+    btcRegime = "BULL_PULLBACK";
+  } else if (btcScore <= -42 && vwapDistPct < 0.2 && move3Pct <= 0.3) {
+    btcRegime = "BEAR_SELLOFF";
+  } else if (btcScore <= -16) {
+    btcRegime = "BEAR_PULLBACK";
+  }
+  return {
+    btcRegime,
+    btcScore,
+    btcCandles1h,
+    vwapDistPct: Number(vwapDistPct.toFixed(2)),
+    move3Pct: Number(move3Pct.toFixed(2))
+  };
+}
+function evaluateAltVsBtcContext(params) {
+  const { symbol, direction, altCandles, btcMacro } = params;
+  if (!btcMacro) return void 0;
+  const isBtcSelf = symbol.startsWith("BTC-") || symbol === "BTCUSDT";
+  if (isBtcSelf) {
+    const aligned = direction === "NEUTRAL" || direction === "LONG" && btcMacro.btcScore >= -10 || direction === "SHORT" && btcMacro.btcScore <= 10;
+    return {
+      btcRegime: btcMacro.btcRegime,
+      btcScore: btcMacro.btcScore,
+      corrWithBtc: 1,
+      relStrengthVsBtcPct: 0,
+      btcMacroAligned: aligned
+    };
+  }
+  const btcByTime = /* @__PURE__ */ new Map();
+  for (const c of btcMacro.btcCandles1h) {
+    btcByTime.set(c.time, c.close);
+  }
+  const altRets = [];
+  const btcRets = [];
+  const pairedCloses = [];
+  for (let i = 1; i < altCandles.length; i++) {
+    const currAlt = altCandles[i];
+    const prevAlt = altCandles[i - 1];
+    const currBtc = btcByTime.get(currAlt.time);
+    const prevBtc = btcByTime.get(prevAlt.time);
+    if (currBtc && prevBtc && prevAlt.close > 0 && prevBtc > 0) {
+      altRets.push((currAlt.close - prevAlt.close) / prevAlt.close);
+      btcRets.push((currBtc - prevBtc) / prevBtc);
+      pairedCloses.push({ alt: currAlt.close, btc: currBtc });
+    }
+  }
+  let corrWithBtc = null;
+  if (altRets.length >= 16) {
+    const n = altRets.length;
+    const meanA = altRets.reduce((s, v) => s + v, 0) / n;
+    const meanB = btcRets.reduce((s, v) => s + v, 0) / n;
+    let num = 0;
+    let denA = 0;
+    let denB = 0;
+    for (let i = 0; i < n; i++) {
+      const da = altRets[i] - meanA;
+      const db = btcRets[i] - meanB;
+      num += da * db;
+      denA += da * da;
+      denB += db * db;
+    }
+    const denom = Math.sqrt(denA * denB);
+    if (denom > 1e-12) {
+      corrWithBtc = Number(clamp(num / denom, -1, 1).toFixed(2));
+    }
+  }
+  let relStrengthVsBtcPct = null;
+  if (pairedCloses.length >= 12) {
+    const start = pairedCloses[Math.max(0, pairedCloses.length - 12)];
+    const end = pairedCloses[pairedCloses.length - 1];
+    const altMove = start.alt > 0 ? (end.alt - start.alt) / start.alt * 100 : 0;
+    const btcMove = start.btc > 0 ? (end.btc - start.btc) / start.btc * 100 : 0;
+    relStrengthVsBtcPct = Number((altMove - btcMove).toFixed(2));
+  }
+  let btcMacroAligned = true;
+  if (direction === "LONG") {
+    if (btcMacro.btcRegime === "BEAR_SELLOFF") {
+      btcMacroAligned = (relStrengthVsBtcPct ?? 0) >= 3;
+    } else if (btcMacro.btcRegime === "BEAR_PULLBACK") {
+      btcMacroAligned = (relStrengthVsBtcPct ?? 0) >= 1.2 || btcMacro.btcScore >= -22;
+    }
+  } else if (direction === "SHORT") {
+    if (btcMacro.btcRegime === "BULL_EXPANSION") {
+      btcMacroAligned = (relStrengthVsBtcPct ?? 0) <= -3;
+    } else if (btcMacro.btcRegime === "BULL_PULLBACK") {
+      btcMacroAligned = (relStrengthVsBtcPct ?? 0) <= -1.2 || btcMacro.btcScore <= 22;
+    }
+  }
+  return {
+    btcRegime: btcMacro.btcRegime,
+    btcScore: btcMacro.btcScore,
+    corrWithBtc,
+    relStrengthVsBtcPct,
+    btcMacroAligned
+  };
+}
+function evaluateExecutionTiming(params) {
+  const { candles, candles15m, direction } = params;
+  let closedBarDirection = "NEUTRAL";
+  if (candles.length >= 26) {
+    const closed = candles.slice(0, -1);
+    const closes = closed.map((c) => c.close);
+    const lastIdx = closes.length - 1;
+    const e9 = calcEMA(closes, 9)[lastIdx] ?? closes[lastIdx];
+    const e21 = calcEMA(closes, 21)[lastIdx] ?? closes[lastIdx];
+    const st = calcSuperTrend(closed, 10, 3);
+    const lastClosed = closed[lastIdx];
+    if (e9 > e21 && st.direction === "BULLISH" && lastClosed.close >= lastClosed.open * 0.996) {
+      closedBarDirection = "LONG";
+    } else if (e9 < e21 && st.direction === "BEARISH" && lastClosed.close <= lastClosed.open * 1.004) {
+      closedBarDirection = "SHORT";
+    }
+  }
+  const closedBarConfirmed = direction === "NEUTRAL" ? false : closedBarDirection === direction;
+  const liveBar = candles[candles.length - 1];
+  let wickRejectionRatio = 0;
+  let antiWickBlocked = false;
+  if (liveBar && liveBar.high > liveBar.low) {
+    const range = liveBar.high - liveBar.low;
+    const upperWick = liveBar.high - Math.max(liveBar.open, liveBar.close);
+    const lowerWick = Math.min(liveBar.open, liveBar.close) - liveBar.low;
+    if (direction === "LONG") {
+      wickRejectionRatio = Number((upperWick / range).toFixed(2));
+      antiWickBlocked = wickRejectionRatio >= 0.48 && liveBar.close < liveBar.open;
+    } else if (direction === "SHORT") {
+      wickRejectionRatio = Number((lowerWick / range).toFixed(2));
+      antiWickBlocked = wickRejectionRatio >= 0.48 && liveBar.close > liveBar.open;
+    }
+  }
+  let ltf15mTrigger = "UNAVAILABLE";
+  let ltf15mScore = 0;
+  if (candles15m && candles15m.length >= 30) {
+    const c15 = candles15m.map((c) => c.close);
+    const idx = c15.length - 1;
+    const e9 = calcEMA(c15, 9)[idx] ?? c15[idx];
+    const e21 = calcEMA(c15, 21)[idx] ?? c15[idx];
+    const st15 = calcSuperTrend(candles15m, 10, 3);
+    const cvd15 = calcCVDSeries(candles15m);
+    const prevHigh10 = Math.max(...candles15m.slice(-11, -1).map((c) => c.high));
+    const prevLow10 = Math.min(...candles15m.slice(-11, -1).map((c) => c.low));
+    const curPrice = c15[idx];
+    let s = 0;
+    s += e9 > e21 ? 28 : -28;
+    s += st15.direction === "BULLISH" ? 32 : -32;
+    s += cvd15.takerBuyRatio >= 0.525 ? 24 : cvd15.takerBuyRatio <= 0.475 ? -24 : 0;
+    if (curPrice > prevHigh10 * 0.998) s += 16;
+    else if (curPrice < prevLow10 * 1.002) s -= 16;
+    ltf15mScore = Math.round(clamp(s, -100, 100));
+    if (direction === "LONG") {
+      ltf15mTrigger = ltf15mScore >= 42 ? "CONFIRMED_TRIGGER" : ltf15mScore <= -25 ? "COUNTER_LTF" : "WATCH_FORMING";
+    } else if (direction === "SHORT") {
+      ltf15mTrigger = ltf15mScore <= -42 ? "CONFIRMED_TRIGGER" : ltf15mScore >= 25 ? "COUNTER_LTF" : "WATCH_FORMING";
+    } else {
+      ltf15mTrigger = Math.abs(ltf15mScore) >= 30 ? "WATCH_FORMING" : "WATCH_FORMING";
+    }
+  }
+  let sweepQualityScore = 0;
+  if (candles.length >= 25) {
+    const window = candles.slice(-22, -2);
+    const swingLow = Math.min(...window.map((c) => c.low));
+    const swingHigh = Math.max(...window.map((c) => c.high));
+    const recent2 = candles.slice(-2);
+    const cvdInfo = calcCVDSeries(candles);
+    for (const bar of recent2) {
+      const range = Math.max(1e-12, bar.high - bar.low);
+      const lowerWick = Math.min(bar.open, bar.close) - bar.low;
+      const upperWick = bar.high - Math.max(bar.open, bar.close);
+      if (direction === "LONG" && bar.low < swingLow && bar.close > swingLow) {
+        const wickPct = lowerWick / range * 100;
+        if (wickPct >= 38) {
+          sweepQualityScore = Math.round(
+            clamp(48 + wickPct * 0.4 + (cvdInfo.takerBuyRatio >= 0.52 ? 16 : 0), 0, 98)
+          );
+        }
+      } else if (direction === "SHORT" && bar.high > swingHigh && bar.close < swingHigh) {
+        const wickPct = upperWick / range * 100;
+        if (wickPct >= 38) {
+          sweepQualityScore = Math.round(
+            clamp(48 + wickPct * 0.4 + (cvdInfo.takerBuyRatio <= 0.48 ? 16 : 0), 0, 98)
+          );
+        }
+      }
+    }
+  }
+  return {
+    closedBarConfirmed,
+    closedBarDirection,
+    antiWickBlocked,
+    wickRejectionRatio,
+    ltf15mTrigger,
+    ltf15mScore,
+    sweepQualityScore
+  };
+}
+function detectAdaptiveRegime(params) {
+  const { adx14, ttmSqueeze, atrExpansionRatio, bbWidthPercentile, priceChangePct } = params;
+  if (Math.abs(priceChangePct) >= 16 || atrExpansionRatio >= 1.65) {
+    return {
+      regime: "VOLATILE_EXTREME",
+      weightMultipliers: {
+        mtf_confluence: 1.05,
+        trend_ichimoku_supertrend: 0.9,
+        ttm_squeeze_vcp: 0.7,
+        smc_structure: 1.15,
+        chart_candle_patterns: 0.95,
+        volume_anomaly: 1.25,
+        cvd_orderflow: 1.35,
+        momentum_macd_rsi: 1.15,
+        breakout_proximity: 0.95,
+        derivatives_oi: 1.3,
+        orderbook_depth: 1.25,
+        volatility_expansion: 1.5
+      }
+    };
+  }
+  if (ttmSqueeze || bbWidthPercentile <= 25 || atrExpansionRatio <= 0.68) {
+    return {
+      regime: "SQUEEZE_EXPANSION",
+      weightMultipliers: {
+        mtf_confluence: 1.05,
+        trend_ichimoku_supertrend: 0.85,
+        ttm_squeeze_vcp: 1.65,
+        smc_structure: 1.1,
+        chart_candle_patterns: 1.1,
+        volume_anomaly: 1.35,
+        cvd_orderflow: 1.35,
+        momentum_macd_rsi: 0.85,
+        breakout_proximity: 1.2,
+        derivatives_oi: 1.25,
+        orderbook_depth: 1.15,
+        volatility_expansion: 1.2
+      }
+    };
+  }
+  if (adx14 >= 23) {
+    return {
+      regime: "TRENDING",
+      weightMultipliers: {
+        mtf_confluence: 1.25,
+        trend_ichimoku_supertrend: 1.35,
+        ttm_squeeze_vcp: 0.85,
+        smc_structure: 1.1,
+        chart_candle_patterns: 0.95,
+        volume_anomaly: 1.05,
+        cvd_orderflow: 1.1,
+        momentum_macd_rsi: 0.8,
+        breakout_proximity: 1.25,
+        derivatives_oi: 1,
+        orderbook_depth: 0.95,
+        volatility_expansion: 0.95
+      }
+    };
+  }
+  return {
+    regime: "RANGING_MEAN_REVERT",
+    weightMultipliers: {
+      mtf_confluence: 0.9,
+      trend_ichimoku_supertrend: 0.55,
+      // Mute lagging trend indicators in range chop
+      ttm_squeeze_vcp: 1.15,
+      smc_structure: 1.35,
+      chart_candle_patterns: 1.2,
+      volume_anomaly: 1.05,
+      cvd_orderflow: 1.35,
+      momentum_macd_rsi: 1.45,
+      // Boost mean-reversion oscillators
+      breakout_proximity: 1.1,
+      derivatives_oi: 1.15,
+      orderbook_depth: 1.35,
+      volatility_expansion: 0.85
+    }
+  };
+}
+function classifyOiPriceQuadrant(priceMovePct, oiDeltaPct, takerBuyRatio = 0.5) {
+  if (Math.abs(oiDeltaPct) < 0.35 && Math.abs(priceMovePct) < 0.35) {
+    return "NEUTRAL";
+  }
+  const priceUp = priceMovePct > 0.25 || Math.abs(priceMovePct) <= 0.25 && takerBuyRatio >= 0.52;
+  const priceDown = priceMovePct < -0.25 || Math.abs(priceMovePct) <= 0.25 && takerBuyRatio <= 0.48;
+  if (oiDeltaPct >= 0.35) {
+    if (priceUp) return "NEW_LONG_BUILDUP";
+    if (priceDown) return "NEW_SHORT_BUILDUP";
+  } else if (oiDeltaPct <= -0.35) {
+    if (priceUp) return "SHORT_COVERING_SQUEEZE";
+    if (priceDown) return "LONG_LIQUIDATION_FLUSH";
+  }
+  return "NEUTRAL";
+}
+var OrderBookSpoofTracker = class {
+  constructor() {
+    this.history = /* @__PURE__ */ new Map();
+  }
+  annotate(symbol, snapshot) {
+    if (!snapshot) return null;
+    const record = {
+      bidPrice: snapshot.largestBidWall?.price ?? 0,
+      bidUsd: snapshot.largestBidWall?.totalUsd ?? 0,
+      askPrice: snapshot.largestAskWall?.price ?? 0,
+      askUsd: snapshot.largestAskWall?.totalUsd ?? 0,
+      time: snapshot.updatedAt || Date.now()
+    };
+    const arr = this.history.get(symbol) ?? [];
+    const recent = arr.filter((r) => record.time - r.time <= 8 * 6e4);
+    let wallPersistencePct = 100;
+    let spoofRiskPct = 0;
+    if (recent.length >= 2) {
+      let persistentChecks = 0;
+      let totalChecks = 0;
+      let vanishedLargeWalls = 0;
+      for (const prev of recent) {
+        if (prev.bidPrice > 0 && record.bidPrice > 0) {
+          totalChecks++;
+          const diff = Math.abs(record.bidPrice - prev.bidPrice) / prev.bidPrice;
+          if (diff <= 25e-4 && record.bidUsd >= prev.bidUsd * 0.45) {
+            persistentChecks++;
+          } else if (prev.bidUsd > snapshot.bidDepthUsd * 0.28 && record.bidUsd < prev.bidUsd * 0.3) {
+            vanishedLargeWalls++;
+          }
+        }
+        if (prev.askPrice > 0 && record.askPrice > 0) {
+          totalChecks++;
+          const diff = Math.abs(record.askPrice - prev.askPrice) / prev.askPrice;
+          if (diff <= 25e-4 && record.askUsd >= prev.askUsd * 0.45) {
+            persistentChecks++;
+          } else if (prev.askUsd > snapshot.askDepthUsd * 0.28 && record.askUsd < prev.askUsd * 0.3) {
+            vanishedLargeWalls++;
+          }
+        }
+      }
+      if (totalChecks > 0) {
+        wallPersistencePct = Math.round(persistentChecks / totalChecks * 100);
+        spoofRiskPct = Math.round(
+          clamp(100 - wallPersistencePct + vanishedLargeWalls * 18, 0, 100)
+        );
+      }
+    }
+    recent.push(record);
+    if (recent.length > 5) recent.shift();
+    this.history.set(symbol, recent);
+    return {
+      ...snapshot,
+      wallPersistencePct,
+      spoofRiskPct,
+      spoofWarning: spoofRiskPct >= 55 && recent.length >= 3
+    };
+  }
+};
+function buildCrossExchangeContext(params) {
+  const oiPriceQuadrant = classifyOiPriceQuadrant(
+    params.priceMove3Pct,
+    params.oiDeltaPct,
+    params.takerBuyRatio
+  );
+  const ext = params.external;
+  return {
+    oiPriceQuadrant,
+    binanceOiDeltaPct: ext?.binanceOiDeltaPct ?? null,
+    binanceTopTraderLongRatio: ext?.binanceTopTraderLongRatio ?? null,
+    bybitBuyRatio: ext?.bybitBuyRatio ?? null,
+    okxLongShortRatio: ext?.okxLongShortRatio ?? null,
+    crossExchangeConsensusScore: ext?.crossExchangeConsensusScore ?? null,
+    referenceSpreadBps: ext?.referenceSpreadBps ?? null,
+    sourcesUsed: ext?.sourcesUsed ?? ["Toobit"]
+  };
+}
+
 // src/engine/analyzer.ts
 function roundPrice(value, refPrice) {
   if (!Number.isFinite(value)) return 0;
@@ -1523,8 +1920,21 @@ function buildTradePlan(params) {
 }
 function runQuickBacktest(candles) {
   if (candles.length < 70) {
-    return { tradesCount: 0, winRatePct: 0, avgRr: 0, netReturnPct: 0, trades: [] };
+    return {
+      tradesCount: 0,
+      winRatePct: 0,
+      avgRr: 0,
+      netReturnPct: 0,
+      profitFactor: 0,
+      expectancyR: 0,
+      maxDrawdownPct: 0,
+      outOfSampleWinRatePct: 0,
+      outOfSampleTradesCount: 0,
+      feesAndSlippagePct: 0.15,
+      trades: []
+    };
   }
+  const ROUND_TRIP_COST_PCT = 0.15;
   const closes = candles.map((c) => c.close);
   const ema9 = calcEMA(closes, 9);
   const ema21 = calcEMA(closes, 21);
@@ -1534,6 +1944,11 @@ function runQuickBacktest(candles) {
   let losses = 0;
   let netReturnPct = 0;
   let totalRr = 0;
+  let grossProfitPct = 0;
+  let grossLossPct = 0;
+  let equity = 100;
+  let peakEquity = 100;
+  let maxDrawdownPct = 0;
   const trades = [];
   let i = 52;
   while (i < candles.length - 12) {
@@ -1601,25 +2016,37 @@ function runQuickBacktest(candles) {
         }
       }
     }
-    let tradePnlPct = 0;
-    let tradeRr = 0;
+    const slPct = Math.max(0.3, slDist / entry * 100);
+    const feeR = ROUND_TRIP_COST_PCT / slPct;
+    let rawPnlPct = 0;
+    let rawRr = 0;
     if (outcome === "WIN") {
-      wins++;
-      tradePnlPct = tpDist / entry * 100;
-      tradeRr = 2.2;
+      rawPnlPct = tpDist / entry * 100;
+      rawRr = 2.2;
     } else if (outcome === "LOSS") {
-      losses++;
-      tradePnlPct = -(slDist / entry) * 100;
-      tradeRr = -1;
+      rawPnlPct = -(slDist / entry) * 100;
+      rawRr = -1;
     } else {
       const pct = side === "LONG" ? (exitPrice - entry) / entry * 100 : (entry - exitPrice) / entry * 100;
-      if (pct > 0) wins++;
-      else losses++;
-      tradePnlPct = pct;
-      tradeRr = pct > 0 ? 0.6 : -0.5;
+      rawPnlPct = pct;
+      rawRr = pct / slPct;
+    }
+    const tradePnlPct = rawPnlPct - ROUND_TRIP_COST_PCT;
+    const tradeRr = rawRr - feeR;
+    const isWin = tradePnlPct > 0;
+    if (isWin) {
+      wins++;
+      grossProfitPct += tradePnlPct;
+    } else {
+      losses++;
+      grossLossPct += Math.abs(tradePnlPct);
     }
     netReturnPct += tradePnlPct;
     totalRr += tradeRr;
+    equity = Math.max(10, equity * (1 + tradePnlPct / 100));
+    peakEquity = Math.max(peakEquity, equity);
+    const dd = peakEquity > 0 ? (peakEquity - equity) / peakEquity * 100 : 0;
+    if (dd > maxDrawdownPct) maxDrawdownPct = dd;
     trades.push({
       id: `bt-${i}-${side}`,
       direction: side,
@@ -1629,18 +2056,27 @@ function runQuickBacktest(candles) {
       exitPrice: roundPrice(exitPrice, entry),
       stopLoss: roundPrice(sl, entry),
       takeProfit: roundPrice(tp, entry),
-      outcome: tradePnlPct > 0 ? "WIN" : "LOSS",
+      outcome: isWin ? "WIN" : "LOSS",
       rMultiple: Number(tradeRr.toFixed(2)),
       pnlPct: Number(tradePnlPct.toFixed(2))
     });
     i = exitBar + 1;
   }
   const tradesCount = wins + losses;
+  const oosSliceCount = tradesCount >= 5 ? Math.max(2, Math.floor(trades.length * 0.4)) : 0;
+  const oosTrades = oosSliceCount > 0 ? trades.slice(-oosSliceCount) : [];
+  const oosWins = oosTrades.filter((t) => t.outcome === "WIN").length;
   return {
     tradesCount,
     winRatePct: tradesCount > 0 ? Math.round(wins / tradesCount * 100) : 0,
     avgRr: tradesCount > 0 ? Number((totalRr / tradesCount).toFixed(2)) : 0,
     netReturnPct: Number(netReturnPct.toFixed(2)),
+    profitFactor: grossLossPct > 0 ? Number((grossProfitPct / grossLossPct).toFixed(2)) : grossProfitPct > 0 ? 5 : 0,
+    expectancyR: tradesCount > 0 ? Number((totalRr / tradesCount).toFixed(2)) : 0,
+    maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
+    outOfSampleWinRatePct: oosTrades.length > 0 ? Math.round(oosWins / oosTrades.length * 100) : 0,
+    outOfSampleTradesCount: oosTrades.length,
+    feesAndSlippagePct: ROUND_TRIP_COST_PCT,
     trades: trades.slice(-24)
   };
 }
@@ -1943,8 +2379,15 @@ function analyzeFuturesSymbol(input) {
   momentumScore = clamp(momentumScore, -100, 100);
   let breakoutProxScore = 0;
   const vwapDistPct = vwap > 0 ? (lastPrice - vwap) / vwap * 100 : 0;
-  if (vwapDistPct > 0.15) breakoutProxScore += 26;
-  else if (vwapDistPct < -0.15) breakoutProxScore -= 26;
+  if (vwapDistPct >= 7.5 && priceChangePct >= 15) {
+    breakoutProxScore -= 28;
+  } else if (vwapDistPct <= -7.5 && priceChangePct <= -15) {
+    breakoutProxScore += 28;
+  } else if (vwapDistPct > 0.15) {
+    breakoutProxScore += 26;
+  } else if (vwapDistPct < -0.15) {
+    breakoutProxScore -= 26;
+  }
   if (donchian.nearHighBreakout && (cvdInfo.takerBuyRatio >= 0.51 || obvBreakout === "BULLISH")) {
     breakoutProxScore += 52;
   } else if (donchian.nearLowBreakdown && (cvdInfo.takerBuyRatio <= 0.49 || obvBreakout === "BEARISH")) {
@@ -1955,15 +2398,32 @@ function analyzeFuturesSymbol(input) {
     breakoutProxScore -= 30;
   }
   breakoutProxScore = clamp(breakoutProxScore, -100, 100);
+  const derivativesContext = buildCrossExchangeContext({
+    priceMove3Pct,
+    oiDeltaPct,
+    takerBuyRatio: cvdInfo.takerBuyRatio,
+    external: input.externalDerivatives
+  });
   let derivativesScore = 0;
-  if (fundingRate <= -3e-4) derivativesScore += 52;
-  else if (fundingRate <= -1e-4) derivativesScore += 24;
-  else if (fundingRate >= 5e-4) derivativesScore -= 52;
-  else if (fundingRate >= 2e-4) derivativesScore -= 24;
-  if (indexBasisPct <= -0.06) derivativesScore += 22;
-  else if (indexBasisPct >= 0.06) derivativesScore -= 22;
-  if (oiDeltaPct > 1) {
-    derivativesScore += cvdInfo.takerBuyRatio >= 0.51 || priceMove3Pct >= 0 ? 32 : -32;
+  if (fundingRate <= -3e-4) derivativesScore += 48;
+  else if (fundingRate <= -1e-4) derivativesScore += 22;
+  else if (fundingRate >= 5e-4) derivativesScore -= 48;
+  else if (fundingRate >= 2e-4) derivativesScore -= 22;
+  if (indexBasisPct <= -0.06) derivativesScore += 20;
+  else if (indexBasisPct >= 0.06) derivativesScore -= 20;
+  if (derivativesContext.oiPriceQuadrant === "NEW_LONG_BUILDUP") {
+    derivativesScore += 32;
+  } else if (derivativesContext.oiPriceQuadrant === "NEW_SHORT_BUILDUP") {
+    derivativesScore -= 32;
+  } else if (derivativesContext.oiPriceQuadrant === "SHORT_COVERING_SQUEEZE") {
+    derivativesScore -= 10;
+  } else if (derivativesContext.oiPriceQuadrant === "LONG_LIQUIDATION_FLUSH") {
+    derivativesScore += 10;
+  } else if (oiDeltaPct > 1) {
+    derivativesScore += cvdInfo.takerBuyRatio >= 0.51 || priceMove3Pct >= 0 ? 28 : -28;
+  }
+  if (typeof derivativesContext.crossExchangeConsensusScore === "number") {
+    derivativesScore += derivativesContext.crossExchangeConsensusScore * 0.24;
   }
   derivativesScore = clamp(derivativesScore, -100, 100);
   let microstructureScore = 0;
@@ -1972,6 +2432,9 @@ function analyzeFuturesSymbol(input) {
     else if (orderBook.imbalanceRatio >= 1.12) microstructureScore += 30;
     else if (orderBook.imbalanceRatio <= 0.74) microstructureScore -= 60;
     else if (orderBook.imbalanceRatio <= 0.89) microstructureScore -= 30;
+    if (orderBook.spoofWarning) {
+      microstructureScore *= 0.45;
+    }
   }
   if (wickSignal === "BULLISH_ABSORPTION") microstructureScore += 40;
   if (wickSignal === "BEARISH_REJECTION") microstructureScore -= 40;
@@ -1985,6 +2448,13 @@ function analyzeFuturesSymbol(input) {
     volExpansionScore = cvdInfo.takerBuyRatio >= 0.52 ? 45 : cvdInfo.takerBuyRatio <= 0.48 ? -45 : 0;
   }
   volExpansionScore = clamp(volExpansionScore, -100, 100);
+  const adaptiveRegimeInfo = detectAdaptiveRegime({
+    adx14: adxInfo.adx,
+    ttmSqueeze: ttm.isSqueeze,
+    atrExpansionRatio: compression.atrExpansionRatio,
+    bbWidthPercentile: bb.widthPercentile,
+    priceChangePct
+  });
   const factors = [
     {
       id: "mtf_confluence",
@@ -2119,6 +2589,16 @@ function analyzeFuturesSymbol(input) {
       detailFa: `ATR \u0633\u0627\u0639\u062A\u06CC ${atrPct.toFixed(2)}\u066A (\u0646\u0633\u0628\u062A \u0641\u0634\u0631\u062F\u06AF\u06CC ${compression.atrExpansionRatio}x) \u0648 \u062A\u063A\u06CC\u06CC\u0631 \u06F2\u06F4 \u0633\u0627\u0639\u062A\u0647 ${priceChangePct.toFixed(1)}\u066A.`
     }
   ];
+  const rawWeightSum = factors.reduce(
+    (sum, f) => sum + f.weight * (adaptiveRegimeInfo.weightMultipliers[f.id] ?? 1),
+    0
+  );
+  if (rawWeightSum > 0) {
+    for (const f of factors) {
+      const scaled = f.weight * (adaptiveRegimeInfo.weightMultipliers[f.id] ?? 1);
+      f.weight = Number((scaled / rawWeightSum).toFixed(4));
+    }
+  }
   let netScore = 0;
   for (const f of factors) {
     netScore += f.score * f.weight;
@@ -2160,12 +2640,44 @@ function analyzeFuturesSymbol(input) {
     gateReasonEn = `Suppressed weak signal in sideways low-ADX (${adxInfo.adx.toFixed(1)}) chop without squeeze/volume catalyst`;
     gateReasonFa = `\u062D\u0630\u0641 \u0633\u06CC\u06AF\u0646\u0627\u0644 \u0636\u0639\u06CC\u0641 \u062F\u0631 \u0628\u0627\u0632\u0627\u0631 \u0631\u0646\u062C (ADX=${adxInfo.adx.toFixed(1)}) \u0628\u062F\u0648\u0646 \u0641\u0634\u0631\u062F\u06AF\u06CC TTM \u06CC\u0627 \u062D\u062C\u0645 \u0645\u0634\u06A9\u0648\u06A9`;
   }
+  let macroContext = evaluateAltVsBtcContext({
+    symbol,
+    direction,
+    altCandles: candles,
+    btcMacro: input.btcMacro ?? null
+  });
+  if (macroContext && !macroContext.btcMacroAligned && direction !== "NEUTRAL") {
+    const strongRsOutlier = direction === "LONG" ? (macroContext.relStrengthVsBtcPct ?? 0) >= 4 && earlyReversalBull : (macroContext.relStrengthVsBtcPct ?? 0) <= -4 && earlyReversalBear;
+    if (!strongRsOutlier) {
+      direction = "NEUTRAL";
+      gateReasonEn = `BTC Macro Gate (${macroContext.btcRegime}, score ${macroContext.btcScore}): suppressed counter-macro trade`;
+      gateReasonFa = `\u06AF\u06CC\u062A \u06A9\u0644\u0627\u0646 BTC (${macroContext.btcRegime}\u060C \u0627\u0645\u062A\u06CC\u0627\u0632 ${macroContext.btcScore}): \u062C\u0644\u0648\u06AF\u06CC\u0631\u06CC \u0627\u0632 \u0645\u0639\u0627\u0645\u0644\u0647 \u062E\u0644\u0627\u0641 \u062C\u0647\u062A \u0628\u06CC\u062A\u200C\u06A9\u0648\u06CC\u0646`;
+      macroContext = evaluateAltVsBtcContext({
+        symbol,
+        direction,
+        altCandles: candles,
+        btcMacro: input.btcMacro ?? null
+      });
+    }
+  }
+  const executionTiming = evaluateExecutionTiming({
+    candles,
+    candles15m: input.candles15m,
+    direction
+  });
   const directionalStrength = Math.abs(netScore);
   const confluenceAlignment = factors.filter(
     (f) => direction === "LONG" && f.score > 10 || direction === "SHORT" && f.score < -10
   ).length;
   const mtfBonus = mtf && direction === "LONG" && mtf.alignmentScore > 25 ? Math.min(10, mtf.alignedTimeframes * 3) : mtf && direction === "SHORT" && mtf.alignmentScore < -25 ? Math.min(10, mtf.alignedTimeframes * 3) : 0;
-  const rawConfidence = direction === "NEUTRAL" ? Math.max(12, Math.round(directionalStrength * 1.15)) : Math.round(clamp(42 + directionalStrength * 0.56 + confluenceAlignment * 2.2 + mtfBonus, 30, 98));
+  const executionMod = direction === "NEUTRAL" ? 0 : (executionTiming.closedBarConfirmed ? 3 : -3) + (executionTiming.antiWickBlocked ? -6 : 0) + (executionTiming.ltf15mTrigger === "CONFIRMED_TRIGGER" ? 4 : executionTiming.ltf15mTrigger === "COUNTER_LTF" ? -5 : 0) + (executionTiming.sweepQualityScore >= 60 ? 3 : 0) + (orderBook?.spoofWarning ? -5 : 0);
+  const rawConfidence = direction === "NEUTRAL" ? Math.max(12, Math.round(directionalStrength * 1.15)) : Math.round(
+    clamp(
+      42 + directionalStrength * 0.56 + confluenceAlignment * 2.2 + mtfBonus + executionMod,
+      30,
+      98
+    )
+  );
   const compressionPts = (ttm.isSqueeze ? 12 + Math.min(8, ttm.squeezeBars * 1.2) : ttm.squeezeFired ? 14 : bb.widthPercentile <= 30 ? 8 : 0) + (compression.atrExpansionRatio <= 0.68 ? 6 : 0) + (compression.isVcpTightening ? 4 : 0);
   const alreadyExplodedUp = priceChangePct >= 20 || priceMove3Pct >= 9;
   const alreadyExplodedDown = priceChangePct <= -20 || priceMove3Pct <= -9;
@@ -2290,6 +2802,14 @@ function analyzeFuturesSymbol(input) {
     tradePlan
   });
   const backtest = runQuickBacktest(candles);
+  const btAnchor = backtest.outOfSampleTradesCount && backtest.outOfSampleTradesCount >= 2 ? backtest.outOfSampleWinRatePct ?? backtest.winRatePct : backtest.tradesCount >= 5 ? backtest.winRatePct : rawConfidence * 0.88;
+  const calibratedWinProb = Math.round(
+    clamp(
+      rawConfidence * 0.62 + btAnchor * 0.28 + (executionTiming.closedBarConfirmed ? 4 : -4) + (executionTiming.ltf15mTrigger === "CONFIRMED_TRIGGER" ? 4 : 0) + (orderBook?.spoofWarning ? -6 : 0),
+      15,
+      96
+    )
+  );
   return {
     symbol,
     baseAsset,
@@ -2304,6 +2824,7 @@ function analyzeFuturesSymbol(input) {
     direction,
     phase,
     confidence: rawConfidence,
+    calibratedWinProb,
     pumpProbability,
     dumpProbability,
     sharpMoveScore,
@@ -2314,6 +2835,10 @@ function analyzeFuturesSymbol(input) {
     takerBuyRatio: Number(cvdInfo.takerBuyRatio.toFixed(3)),
     cvdTrend,
     isSqueeze,
+    adaptiveRegime: adaptiveRegimeInfo.regime,
+    macroContext,
+    executionTiming,
+    derivativesContext,
     indicators: {
       rsi14: Number(rsi14.toFixed(2)),
       stochK: Number(stoch.k.toFixed(1)),
@@ -2634,7 +3159,7 @@ function estimateAlertFallbackMove(alert) {
     expectedWindowFa: horizon.windowFa
   };
 }
-function evaluateAlertQualification(analysis) {
+function evaluateAlertQualification(analysis, options = {}) {
   const expectedMove = estimateExpectedPriceMove(analysis);
   const isDumpSide = analysis.phase === "PRE_DUMP" || analysis.phase === "DUMP_ACTIVE" || analysis.direction === "SHORT";
   const side = isDumpSide ? "DUMP" : "PUMP";
@@ -2642,6 +3167,10 @@ function evaluateAlertQualification(analysis) {
   const oppProb = side === "PUMP" ? analysis.dumpProbability : analysis.pumpProbability;
   const probEdge = sideProb - oppProb;
   const alignedTimeframes = analysis.mtf?.alignedTimeframes ?? 0;
+  const execTiming = analysis.executionTiming;
+  const isConfirmedStage = !execTiming || execTiming.closedBarConfirmed && !execTiming.antiWickBlocked && execTiming.ltf15mTrigger !== "COUNTER_LTF";
+  const alertStage = isConfirmedStage ? "CONFIRMED_TRIGGER" : "WATCH_FORMING";
+  const limitEntryPrice = analysis.tradePlan.optimalEntry > 0 ? analysis.tradePlan.optimalEntry : analysis.lastPrice;
   const fail = (rejectReason) => ({
     qualified: false,
     side,
@@ -2649,6 +3178,8 @@ function evaluateAlertQualification(analysis) {
     qualityGrade: "B",
     qualityScore: 0,
     alignedTimeframes,
+    alertStage,
+    limitEntryPrice,
     expectedMove,
     rejectReason
   });
@@ -2667,7 +3198,14 @@ function evaluateAlertQualification(analysis) {
   if (analysis.orderBook && analysis.orderBook.spreadPct > 0.55) {
     return fail("wide_spread");
   }
-  if (analysis.confidence < 64) {
+  if (options.requireBtcMacroAlign && analysis.macroContext && !analysis.macroContext.btcMacroAligned) {
+    return fail("counter_btc_macro");
+  }
+  if (options.requireConfirmedClose && execTiming && (!execTiming.closedBarConfirmed || execTiming.antiWickBlocked)) {
+    return fail("unconfirmed_close_or_wick");
+  }
+  const minConfThreshold = options.selfCalibration?.adjustedMinConfidence ?? 64;
+  if (analysis.confidence < minConfThreshold) {
     return fail("low_confidence");
   }
   if (sideProb < 60) {
@@ -2724,7 +3262,17 @@ function evaluateAlertQualification(analysis) {
     16
   );
   const rrPillar = clampVal((analysis.tradePlan.riskReward2 - 1.5) * 4, 0, 10);
-  const qualityScore = Math.round(clampVal(confPillar + probPillar + mtfPillar + flowPillar + rrPillar, 50, 99));
+  let rawQuality = confPillar + probPillar + mtfPillar + flowPillar + rrPillar;
+  if (execTiming?.ltf15mTrigger === "CONFIRMED_TRIGGER" && execTiming.closedBarConfirmed) {
+    rawQuality += 3;
+  }
+  if (analysis.orderBook?.spoofWarning) {
+    rawQuality -= 7;
+  }
+  const prelimScore = Math.round(clampVal(rawQuality, 50, 99));
+  const prelimGrade = prelimScore >= 84 ? "A+" : prelimScore >= 72 ? "A" : "B";
+  const gradePenalty = options.selfCalibration?.gradePenalties[prelimGrade] ?? 0;
+  const qualityScore = Math.round(clampVal(prelimScore - gradePenalty, 50, 99));
   const qualityGrade = qualityScore >= 84 ? "A+" : qualityScore >= 72 ? "A" : "B";
   return {
     qualified: true,
@@ -2733,6 +3281,8 @@ function evaluateAlertQualification(analysis) {
     qualityGrade,
     qualityScore,
     alignedTimeframes,
+    alertStage,
+    limitEntryPrice,
     expectedMove
   };
 }
@@ -2819,7 +3369,7 @@ function computeAlertAccuracySummary(records) {
       avgMaePct: group.length > 0 ? Number((group.reduce((acc, r) => acc + r.maePct, 0) / group.length).toFixed(2)) : 0
     };
   });
-  return {
+  const summaryWithoutCal = {
     totalTracked: records.length,
     resolvedCount: resolved.length,
     trackingCount: records.length - resolved.length,
@@ -2829,6 +3379,261 @@ function computeAlertAccuracySummary(records) {
     avgMaePct,
     byGrade
   };
+  return {
+    ...summaryWithoutCal,
+    calibration: computeSelfCalibrationSummary(records, summaryWithoutCal)
+  };
+}
+function computeSelfCalibrationSummary(records, precomputed) {
+  const grades = ["A+", "A", "B"];
+  const recentResolved = records.filter((r) => r.status !== "TRACKING").slice(-30);
+  const gradePenalties = {
+    "A+": 0,
+    A: 0,
+    B: 0
+  };
+  const activePenaltyGrades = [];
+  for (const grade of grades) {
+    const gRows = recentResolved.filter((r) => r.qualityGrade === grade);
+    if (gRows.length >= 4) {
+      const gWins = gRows.filter((r) => r.status === "HIT_TARGET" || r.status === "EXPIRED_PROFIT").length;
+      const gWinRate = gWins / gRows.length * 100;
+      if (gWinRate < 45) {
+        activePenaltyGrades.push(grade);
+        gradePenalties[grade] = gWinRate < 30 ? 8 : 5;
+      }
+    }
+  }
+  let rSum = 0;
+  for (const r of recentResolved) {
+    const isWin = r.status === "HIT_TARGET" || r.status === "EXPIRED_PROFIT";
+    const riskDenom = Math.max(1, r.maePct > 0.4 ? r.maePct : 2);
+    if (isWin) {
+      rSum += Math.min(3.5, Math.max(0.6, r.mfePct / riskDenom));
+    } else {
+      rSum -= 1;
+    }
+  }
+  const observedExpectancyR = recentResolved.length > 0 ? Number((rSum / recentResolved.length).toFixed(2)) : 0;
+  const overallResolved = precomputed?.resolvedCount ?? recentResolved.length;
+  const overallWinRate = precomputed?.overallWinRatePct ?? (recentResolved.length > 0 ? Math.round(
+    recentResolved.filter((r) => r.status === "HIT_TARGET" || r.status === "EXPIRED_PROFIT").length / recentResolved.length * 100
+  ) : 0);
+  let adjustedMinConfidence = 64;
+  if (overallResolved >= 6 && overallWinRate < 38) {
+    adjustedMinConfidence = 70;
+  } else if (overallResolved >= 6 && overallWinRate < 48) {
+    adjustedMinConfidence = 68;
+  } else if (overallResolved >= 8 && overallWinRate >= 72 && observedExpectancyR >= 0.4) {
+    adjustedMinConfidence = 62;
+  }
+  let noteEn = "Baseline institutional calibration active (min confidence 64%).";
+  let noteFa = "\u06A9\u0627\u0644\u06CC\u0628\u0631\u0627\u0633\u06CC\u0648\u0646 \u067E\u0627\u06CC\u0647 \u0646\u0647\u0627\u062F\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A (\u062D\u062F\u0627\u0642\u0644 \u0627\u0637\u0645\u06CC\u0646\u0627\u0646 \u06F6\u06F4\u066A).";
+  if (overallResolved < 4) {
+    noteEn = "Collecting resolved alert outcomes (4+ needed for adaptive calibration).";
+    noteFa = "\u062F\u0631 \u062D\u0627\u0644 \u062C\u0645\u0639\u200C\u0622\u0648\u0631\u06CC \u0646\u062A\u0627\u06CC\u062C \u0647\u0634\u062F\u0627\u0631\u0647\u0627 (\u062D\u062F\u0627\u0642\u0644 \u06F4 \u0646\u062A\u06CC\u062C\u0647 \u0628\u0633\u062A\u0647 \u0628\u0631\u0627\u06CC \u062E\u0648\u062F-\u06A9\u0627\u0644\u06CC\u0628\u0631\u0627\u0633\u06CC\u0648\u0646 \u0644\u0627\u0632\u0645 \u0627\u0633\u062A).";
+  } else if (activePenaltyGrades.length > 0 || adjustedMinConfidence > 64) {
+    noteEn = `Strict tightening active: min confidence raised to ${adjustedMinConfidence}%${activePenaltyGrades.length > 0 ? `, penalized grades: ${activePenaltyGrades.join(", ")}` : ""}.`;
+    noteFa = `\u0633\u062E\u062A\u200C\u06AF\u06CC\u0631\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0641\u0639\u0627\u0644: \u062D\u062F\u0627\u0642\u0644 \u0627\u0637\u0645\u06CC\u0646\u0627\u0646 \u0628\u0647 ${adjustedMinConfidence}\u066A \u0627\u0641\u0632\u0627\u06CC\u0634 \u06CC\u0627\u0641\u062A${activePenaltyGrades.length > 0 ? ` (\u062C\u0631\u06CC\u0645\u0647 \u0631\u0648\u06CC \u06AF\u0631\u06CC\u062F\u0647\u0627\u06CC ${activePenaltyGrades.join("\u060C ")})` : ""}.`;
+  } else if (adjustedMinConfidence < 64) {
+    noteEn = `Strong realized expectancy (${observedExpectancyR >= 0 ? "+" : ""}${observedExpectancyR}R, ${overallWinRate}% WR) \u2014 calibration unlocked to ${adjustedMinConfidence}%.`;
+    noteFa = `\u0646\u0631\u062E \u0628\u0631\u062F \u0648 \u0628\u0627\u0632\u062F\u0647\u06CC \u0645\u0637\u0644\u0648\u0628 (${overallWinRate}\u066A \xB7 ${observedExpectancyR >= 0 ? "+" : ""}${observedExpectancyR}R) \u2014 \u0622\u0633\u062A\u0627\u0646\u0647 \u0631\u0648\u06CC ${adjustedMinConfidence}\u066A \u062A\u0646\u0638\u06CC\u0645 \u0634\u062F.`;
+  }
+  return {
+    adjustedMinConfidence,
+    activePenaltyGrades,
+    observedExpectancyR,
+    gradePenalties,
+    noteEn,
+    noteFa
+  };
+}
+
+// src/utils/crossExchangeRef.ts
+var DEFAULT_TIMEOUT_MS = 3500;
+async function defaultGetJson(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function toBinanceSymbol(toobitSymbol) {
+  const parts = toobitSymbol.toUpperCase().split("-");
+  if (parts.length >= 3) return `${parts[0]}${parts[2]}`;
+  return toobitSymbol.replace(/-SWAP-/gi, "");
+}
+function toOkxInstId(toobitSymbol) {
+  const parts = toobitSymbol.toUpperCase().split("-");
+  if (parts.length >= 3) return `${parts[0]}-${parts[2]}-SWAP`;
+  return toobitSymbol;
+}
+function toOkxBaseCcy(toobitSymbol) {
+  const parts = toobitSymbol.toUpperCase().split("-");
+  return parts[0].replace(/^1000/, "") || "BTC";
+}
+var CrossExchangeReferenceService = class {
+  constructor(transport) {
+    this.cache = /* @__PURE__ */ new Map();
+    this.transport = transport ?? { getJson: defaultGetJson };
+  }
+  async fetchReferenceDerivatives(toobitSymbol, toobitLastPrice) {
+    const now = Date.now();
+    const cached = this.cache.get(toobitSymbol);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+    const binanceSym = toBinanceSymbol(toobitSymbol);
+    const okxInst = toOkxInstId(toobitSymbol);
+    const okxCcy = toOkxBaseCcy(toobitSymbol);
+    const [bnTicker, bnTopRatio, bnOiHist, bybitRatio, okxRatio] = await Promise.allSettled([
+      this.transport.getJson(
+        `https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=${encodeURIComponent(binanceSym)}`
+      ),
+      this.transport.getJson(
+        `https://fapi.binance.com/futures/data/topLongShortPositionRatio?symbol=${encodeURIComponent(binanceSym)}&period=1h&limit=2`
+      ),
+      this.transport.getJson(
+        `https://fapi.binance.com/futures/data/openInterestHist?symbol=${encodeURIComponent(binanceSym)}&period=1h&limit=2`
+      ),
+      this.transport.getJson(
+        `https://api.bybit.com/v5/market/account-ratio?category=linear&symbol=${encodeURIComponent(binanceSym)}&period=1h&limit=1`
+      ),
+      this.transport.getJson(
+        `https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=${encodeURIComponent(okxCcy)}&period=1H`
+      )
+    ]);
+    const sourcesUsed = ["Toobit"];
+    let binanceOiDeltaPct = null;
+    let binanceTopTraderLongRatio = null;
+    let bybitBuyRatio = null;
+    let okxLongShortRatio = null;
+    let referenceSpreadBps = null;
+    if (bnTicker.status === "fulfilled" && bnTicker.value?.lastPrice && toobitLastPrice && toobitLastPrice > 0) {
+      const refPrice = Number(bnTicker.value.lastPrice);
+      if (Number.isFinite(refPrice) && refPrice > 0) {
+        referenceSpreadBps = Number(((toobitLastPrice - refPrice) / refPrice * 1e4).toFixed(1));
+        sourcesUsed.push("Binance");
+      }
+    }
+    if (bnTopRatio.status === "fulfilled" && Array.isArray(bnTopRatio.value) && bnTopRatio.value.length > 0) {
+      const latest = bnTopRatio.value[bnTopRatio.value.length - 1];
+      const longAcc = Number(latest?.longAccount);
+      if (Number.isFinite(longAcc) && longAcc > 0 && longAcc < 1) {
+        binanceTopTraderLongRatio = Number((longAcc * 100).toFixed(1));
+        if (!sourcesUsed.includes("Binance")) sourcesUsed.push("Binance");
+      }
+    }
+    if (bnOiHist.status === "fulfilled" && Array.isArray(bnOiHist.value) && bnOiHist.value.length >= 2) {
+      const prevOi = Number(bnOiHist.value[0]?.sumOpenInterest);
+      const curOi = Number(bnOiHist.value[bnOiHist.value.length - 1]?.sumOpenInterest);
+      if (Number.isFinite(prevOi) && Number.isFinite(curOi) && prevOi > 0) {
+        binanceOiDeltaPct = Number(((curOi - prevOi) / prevOi * 100).toFixed(2));
+        if (!sourcesUsed.includes("Binance")) sourcesUsed.push("Binance");
+      }
+    }
+    if (bybitRatio.status === "fulfilled" && bybitRatio.value?.retCode === 0) {
+      const row = bybitRatio.value.result?.list?.[0];
+      const buyR = Number(row?.buyRatio);
+      if (Number.isFinite(buyR) && buyR > 0 && buyR < 1) {
+        bybitBuyRatio = Number((buyR * 100).toFixed(1));
+        sourcesUsed.push("Bybit");
+      }
+    }
+    if (okxRatio.status === "fulfilled" && okxRatio.value?.code === "0") {
+      const latest = okxRatio.value.data?.[0];
+      const ratioVal = Number(latest?.[1]);
+      if (Number.isFinite(ratioVal) && ratioVal > 0) {
+        okxLongShortRatio = Number(ratioVal.toFixed(2));
+        if (okxInst) sourcesUsed.push("OKX");
+      }
+    }
+    const signals = [];
+    if (binanceOiDeltaPct !== null) {
+      signals.push(Math.max(-45, Math.min(45, binanceOiDeltaPct * 12)));
+    }
+    if (binanceTopTraderLongRatio !== null) {
+      if (binanceTopTraderLongRatio >= 54 && binanceTopTraderLongRatio <= 68) {
+        signals.push((binanceTopTraderLongRatio - 50) * 1.8);
+      } else if (binanceTopTraderLongRatio > 72) {
+        signals.push(-18);
+      } else if (binanceTopTraderLongRatio <= 46 && binanceTopTraderLongRatio >= 32) {
+        signals.push((binanceTopTraderLongRatio - 50) * 1.8);
+      } else if (binanceTopTraderLongRatio < 28) {
+        signals.push(18);
+      }
+    }
+    if (bybitBuyRatio !== null) {
+      if (bybitBuyRatio >= 53 && bybitBuyRatio <= 68) signals.push((bybitBuyRatio - 50) * 1.4);
+      else if (bybitBuyRatio > 73) signals.push(-15);
+      else if (bybitBuyRatio <= 47 && bybitBuyRatio >= 32) signals.push((bybitBuyRatio - 50) * 1.4);
+    }
+    const crossExchangeConsensusScore = signals.length > 0 ? Math.round(Math.max(-100, Math.min(100, signals.reduce((s, v) => s + v, 0)))) : null;
+    const result = {
+      binanceOiDeltaPct,
+      binanceTopTraderLongRatio,
+      bybitBuyRatio,
+      okxLongShortRatio,
+      crossExchangeConsensusScore,
+      referenceSpreadBps,
+      sourcesUsed
+    };
+    this.cache.set(toobitSymbol, { data: result, expiresAt: now + 3 * 6e4 });
+    return result;
+  }
+};
+
+// src/utils/signalLifecycle.ts
+var TIMEFRAME_VALIDITY_MS = {
+  "1m": 30 * 6e4,
+  "5m": 90 * 6e4,
+  "15m": 3 * 60 * 6e4,
+  "30m": 5 * 60 * 6e4,
+  "1h": 8 * 60 * 6e4,
+  "4h": 24 * 60 * 6e4,
+  "1d": 72 * 60 * 6e4,
+  "1w": 7 * 24 * 60 * 6e4,
+  "1M": 15 * 24 * 60 * 6e4
+};
+function getSignalValidityDurationMs(timeframe) {
+  return TIMEFRAME_VALIDITY_MS[timeframe] ?? 8 * 60 * 6e4;
+}
+function resolveSignalLifecycle(lifecycleMap, symbol, timeframe, direction, now = Date.now()) {
+  if (direction === "NEUTRAL") {
+    lifecycleMap.delete(`${symbol}:${timeframe}:LONG`);
+    lifecycleMap.delete(`${symbol}:${timeframe}:SHORT`);
+    return null;
+  }
+  const opposite = direction === "LONG" ? "SHORT" : "LONG";
+  lifecycleMap.delete(`${symbol}:${timeframe}:${opposite}`);
+  const key = `${symbol}:${timeframe}:${direction}`;
+  const existing = lifecycleMap.get(key);
+  if (existing && existing.validUntil > now) {
+    return existing;
+  }
+  const record = {
+    issuedAt: now,
+    validUntil: now + getSignalValidityDurationMs(timeframe)
+  };
+  lifecycleMap.set(key, record);
+  if (lifecycleMap.size > 2500) {
+    for (const [k, v] of lifecycleMap.entries()) {
+      if (v.validUntil <= now) lifecycleMap.delete(k);
+    }
+    while (lifecycleMap.size > 2e3) {
+      const oldest = lifecycleMap.keys().next().value;
+      if (!oldest) break;
+      lifecycleMap.delete(oldest);
+    }
+  }
+  return record;
 }
 
 // server/webhookNotifier.ts
@@ -3357,9 +4162,14 @@ var ToobitFuturesService = class {
     this.activeScanPromises = /* @__PURE__ */ new Map();
     this.analysisCache = /* @__PURE__ */ new Map();
     this.htfCandleCache = /* @__PURE__ */ new Map();
+    this.ltf15mCache = /* @__PURE__ */ new Map();
+    this.btcMacroCache = null;
+    this.spoofTracker = new OrderBookSpoofTracker();
+    this.crossExchangeRef = new CrossExchangeReferenceService();
     this.alerts = [];
     this.alertOutcomes = /* @__PURE__ */ new Map();
     this.alertCooldown = /* @__PURE__ */ new Map();
+    this.signalLifecycleMap = /* @__PURE__ */ new Map();
     this.dirtyTickers = /* @__PURE__ */ new Map();
     this.streamListeners = /* @__PURE__ */ new Set();
     this.subscribedSymbols = /* @__PURE__ */ new Set();
@@ -3754,6 +4564,45 @@ var ToobitFuturesService = class {
     }
     return fresh;
   }
+  async fetchCachedLtf15m(symbol) {
+    const now = Date.now();
+    const cached = this.ltf15mCache.get(symbol);
+    if (cached && cached.expiresAt > now) {
+      return cached.candles;
+    }
+    try {
+      const candles = await this.fetchKlines(symbol, "15m", 65);
+      if (candles.length >= 30) {
+        if (this.ltf15mCache.size > 500) this.ltf15mCache.clear();
+        this.ltf15mCache.set(symbol, { candles, expiresAt: now + 45e3 });
+        return candles;
+      }
+    } catch {
+    }
+    return void 0;
+  }
+  async fetchCachedBtcMacro() {
+    const now = Date.now();
+    if (this.btcMacroCache && this.btcMacroCache.expiresAt > now) {
+      return this.btcMacroCache.snapshot;
+    }
+    try {
+      const [btc1h, btc4h] = await Promise.all([
+        this.fetchCachedHtfKlines("BTC-SWAP-USDT", "1h", 90),
+        this.fetchCachedHtfKlines("BTC-SWAP-USDT", "4h", 60).catch(() => void 0)
+      ]);
+      const snapshot = computeBtcMacroSnapshot(btc1h, btc4h);
+      this.btcMacroCache = { snapshot, expiresAt: now + 9e4 };
+      return snapshot;
+    } catch {
+      return this.btcMacroCache?.snapshot ?? null;
+    }
+  }
+  getCurrentCalibration() {
+    if (this.alertOutcomes.size === 0) return void 0;
+    const outcomes = Array.from(this.alertOutcomes.values());
+    return computeAlertAccuracySummary(outcomes).calibration;
+  }
   async fetchOrderBook(symbol, limit = 30) {
     try {
       const raw = await fetchJson(
@@ -3784,7 +4633,7 @@ var ToobitFuturesService = class {
         (best, curr) => !best || curr.totalUsd > best.totalUsd ? curr : best,
         null
       );
-      return {
+      const rawSnapshot = {
         bids,
         asks,
         bidDepthUsd,
@@ -3795,6 +4644,7 @@ var ToobitFuturesService = class {
         largestAskWall,
         updatedAt: raw.t || Date.now()
       };
+      return this.spoofTracker.annotate(symbol, rawSnapshot);
     } catch {
       return null;
     }
@@ -3839,19 +4689,25 @@ var ToobitFuturesService = class {
     }
     const ticker = this.tickerMap.get(symbol);
     const { baseAsset } = parseAssetName(symbol);
-    const [candles, orderBook, recentTrades, htf1h, htf4h, htf1d] = await Promise.all([
+    const [candles, orderBook, recentTrades, htf1h, htf4h, htf1d, candles15m, btcMacro, externalDerivatives] = await Promise.all([
       this.fetchKlines(symbol, timeframe, 260),
       this.fetchOrderBook(symbol, 30),
       this.fetchRecentTrades(symbol, 40),
       timeframe === "1h" ? Promise.resolve(void 0) : this.fetchCachedHtfKlines(symbol, "1h", 110).catch(() => void 0),
       timeframe === "4h" ? Promise.resolve(void 0) : this.fetchCachedHtfKlines(symbol, "4h", 110).catch(() => void 0),
-      timeframe === "1d" ? Promise.resolve(void 0) : this.fetchCachedHtfKlines(symbol, "1d", 90).catch(() => void 0)
+      timeframe === "1d" ? Promise.resolve(void 0) : this.fetchCachedHtfKlines(symbol, "1d", 90).catch(() => void 0),
+      timeframe === "15m" ? Promise.resolve(void 0) : this.fetchCachedLtf15m(symbol),
+      this.fetchCachedBtcMacro(),
+      this.crossExchangeRef.fetchReferenceDerivatives(symbol, ticker?.lastPrice).catch(() => null)
     ]);
     const analysis = analyzeFuturesSymbol({
       symbol,
       baseAsset: ticker?.baseAsset ?? baseAsset,
       timeframe,
       candles,
+      candles15m: timeframe === "15m" ? candles : candles15m,
+      btcMacro,
+      externalDerivatives,
       mtfCandles: {
         tf1h: timeframe === "1h" ? candles : htf1h,
         tf4h: timeframe === "4h" ? candles : htf4h,
@@ -3903,6 +4759,15 @@ var ToobitFuturesService = class {
   }
   buildOpportunityFromAnalysis(analysis, imbalanceRatio) {
     const topPat = analysis.patterns[0];
+    const vwap = analysis.indicators.vwap;
+    const vwapDistPct = vwap > 0 ? Number(((analysis.lastPrice - vwap) / vwap * 100).toFixed(2)) : 0;
+    const lifecycle = resolveSignalLifecycle(
+      this.signalLifecycleMap,
+      analysis.symbol,
+      analysis.timeframe,
+      analysis.direction,
+      analysis.analyzedAt || Date.now()
+    );
     return {
       symbol: analysis.symbol,
       baseAsset: analysis.baseAsset,
@@ -3929,9 +4794,14 @@ var ToobitFuturesService = class {
       volumeRatio20: analysis.volumeRatio20,
       takerBuyRatio: analysis.takerBuyRatio,
       rsi14: analysis.indicators.rsi14,
+      adx14: analysis.indicators.adx14,
+      vwapDistPct,
+      cmf20: analysis.indicators.cmf20,
+      atrPct: analysis.indicators.atrPct,
       bbWidthPercentile: analysis.indicators.bbWidthPercentile,
       isSqueeze: analysis.isSqueeze,
       imbalanceRatio,
+      spreadPct: analysis.orderBook ? analysis.orderBook.spreadPct : null,
       mtfAlignment: analysis.mtf?.alignmentLabel ?? null,
       alignedTimeframes: analysis.mtf?.alignedTimeframes ?? 0,
       topPatternEn: topPat?.nameEn ?? null,
@@ -3946,6 +4816,14 @@ var ToobitFuturesService = class {
       smcZone: analysis.indicators.smcZone,
       riskReward2: analysis.tradePlan.riskReward2,
       suggestedMaxLeverage: analysis.tradePlan.suggestedMaxLeverage,
+      adaptiveRegime: analysis.adaptiveRegime,
+      calibratedWinProb: analysis.calibratedWinProb,
+      macroContext: analysis.macroContext,
+      executionTiming: analysis.executionTiming,
+      derivativesContext: analysis.derivativesContext,
+      spoofWarning: Boolean(analysis.orderBook?.spoofWarning),
+      issuedAt: lifecycle?.issuedAt,
+      validUntil: lifecycle?.validUntil,
       summaryEn: analysis.summaryEn,
       summaryFa: analysis.summaryFa,
       analyzedAt: analysis.analyzedAt
@@ -4023,6 +4901,7 @@ var ToobitFuturesService = class {
         const bScore = Math.max(b.pumpProbability, b.dumpProbability) * 0.45 + (b.sharpMoveScore ?? 0) * 0.35 + b.suspiciousVolumeScore * 0.2;
         return bScore - aScore;
       });
+      const btcMacro = await this.fetchCachedBtcMacro();
       const enrichSet = new Set(rankedInitial.slice(0, 80).map((o) => o.symbol));
       for (const sym of extraSymbols) {
         if (resultsBySymbol.has(sym)) enrichSet.add(sym);
@@ -4037,17 +4916,23 @@ var ToobitFuturesService = class {
               const latestTicker = this.tickerMap.get(sym);
               const candles = candleCache.get(sym);
               if (!latestTicker || !candles) continue;
-              const [orderBook, htf1h, htf4h, htf1d] = await Promise.all([
+              const isTopLead = rankedInitial.slice(0, 24).some((o) => o.symbol === sym);
+              const [orderBook, htf1h, htf4h, htf1d, candles15m, externalDerivatives] = await Promise.all([
                 this.fetchOrderBook(sym, 20),
                 timeframe === "1h" ? Promise.resolve(candles) : this.fetchCachedHtfKlines(sym, "1h", 110).catch(() => void 0),
                 timeframe === "4h" ? Promise.resolve(candles) : this.fetchCachedHtfKlines(sym, "4h", 110).catch(() => void 0),
-                timeframe === "1d" ? Promise.resolve(candles) : this.fetchCachedHtfKlines(sym, "1d", 90).catch(() => void 0)
+                timeframe === "1d" ? Promise.resolve(candles) : this.fetchCachedHtfKlines(sym, "1d", 90).catch(() => void 0),
+                timeframe === "15m" ? Promise.resolve(candles) : this.fetchCachedLtf15m(sym),
+                isTopLead ? this.crossExchangeRef.fetchReferenceDerivatives(sym, latestTicker.lastPrice).catch(() => null) : Promise.resolve(null)
               ]);
               const analysis = analyzeFuturesSymbol({
                 symbol: latestTicker.symbol,
                 baseAsset: latestTicker.baseAsset,
                 timeframe,
                 candles,
+                candles15m: timeframe === "15m" ? candles : candles15m,
+                btcMacro,
+                externalDerivatives,
                 mtfCandles: {
                   tf1h: htf1h,
                   tf4h: htf4h,
@@ -4073,10 +4958,11 @@ var ToobitFuturesService = class {
           }
         })
       );
+      const selfCalibration = this.getCurrentCalibration();
       for (const analysis of finalAnalysisBySymbol.values()) {
         if (isPeggedStablecoin(analysis.baseAsset)) continue;
         if (analysis.quoteVolume24h > 0 && analysis.quoteVolume24h < 4e5) continue;
-        const qual = evaluateAlertQualification(analysis);
+        const qual = evaluateAlertQualification(analysis, { selfCalibration });
         if (qual.qualified) {
           void webhookNotifier.evaluateAndPushSignal(analysis);
         }
@@ -4098,7 +4984,9 @@ var ToobitFuturesService = class {
     }
   }
   maybeRecordAlert(analysis) {
-    const qualification = evaluateAlertQualification(analysis);
+    const qualification = evaluateAlertQualification(analysis, {
+      selfCalibration: this.getCurrentCalibration()
+    });
     if (!qualification.qualified) return;
     const key = `${analysis.symbol}:${qualification.side}`;
     const now = Date.now();
@@ -4143,6 +5031,11 @@ var ToobitFuturesService = class {
       expectedWindowFa: qualification.expectedMove.expectedWindowFa,
       riskReward1: analysis.tradePlan.riskReward1,
       takerBuyPct: Math.round(analysis.takerBuyRatio * 100),
+      alertStage: qualification.alertStage,
+      ltfTriggerState: analysis.executionTiming?.ltf15mTrigger,
+      oiPriceQuadrant: analysis.derivativesContext?.oiPriceQuadrant,
+      btcRegime: analysis.macroContext?.btcRegime,
+      limitEntryPrice: qualification.limitEntryPrice,
       reasonEn: analysis.summaryEn,
       reasonFa: analysis.summaryFa
     };
@@ -4699,6 +5592,527 @@ var SocialSentimentService = class {
 };
 var socialSentimentService = new SocialSentimentService();
 
+// server/aiCryptoService.ts
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+
+// src/utils/signalQualification.ts
+function clamp2(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+function hasValidTradeGeometry(opp) {
+  if (opp.optimalEntry <= 0 || opp.stopLoss <= 0 || opp.tp1 <= 0 || opp.tp2 <= 0) {
+    return false;
+  }
+  if (opp.direction === "LONG") {
+    return opp.stopLoss < opp.optimalEntry && opp.tp1 > opp.optimalEntry && opp.tp2 >= opp.tp1;
+  }
+  if (opp.direction === "SHORT") {
+    return opp.stopLoss > opp.optimalEntry && opp.tp1 < opp.optimalEntry && opp.tp2 <= opp.tp1;
+  }
+  return false;
+}
+function evaluateSignalQualification(opp, options = {}) {
+  const minConfidence = options.minConfidence ?? 55;
+  const minCriteriaRequired = clamp2(Math.round(options.minCriteriaRequired ?? 5), 1, 7);
+  const isLong = opp.direction === "LONG";
+  const isShort = opp.direction === "SHORT";
+  const alignedTf = opp.alignedTimeframes ?? 0;
+  const takerPct = Math.round(opp.takerBuyRatio * 100);
+  const fundingPctText = `${(opp.fundingRate * 100).toFixed(3)}%`;
+  const isStable = isPeggedStablecoin(opp.baseAsset);
+  const spreadOk = opp.spreadPct == null || opp.spreadPct <= 0.45;
+  const liquidityPass = !isStable && opp.quoteVolume24h >= 5e5 && spreadOk;
+  const counterHtf = isLong && (opp.mtfAlignment === "STRONG_BEAR" || opp.mtfAlignment === "BEAR_CONFLUENCE") || isShort && (opp.mtfAlignment === "STRONG_BULL" || opp.mtfAlignment === "BULL_CONFLUENCE");
+  const mtfPass = alignedTf >= 2 && !counterHtf;
+  const geometryOk = hasValidTradeGeometry(opp);
+  const rrPass = geometryOk && opp.riskReward2 >= 1.8;
+  const adxPass = opp.adx14 != null ? opp.adx14 >= 20 : opp.confidence >= 68;
+  const trendOrSqueezePass = adxPass || Boolean(opp.ttmSqueeze);
+  const takerFlowAligned = isLong ? opp.takerBuyRatio >= 0.515 || opp.cvdDivergence === "BULLISH" && opp.takerBuyRatio >= 0.485 : isShort ? opp.takerBuyRatio <= 0.485 || opp.cvdDivergence === "BEARISH" && opp.takerBuyRatio <= 0.515 : false;
+  const activeVolOrSqueeze = opp.volumeRatio20 >= 1.15 || opp.suspiciousVolumeScore >= 35 || Boolean(opp.ttmSqueeze);
+  const orderflowPass = takerFlowAligned && activeVolOrSqueeze;
+  const vwapOk = opp.vwapDistPct == null ? true : isLong ? opp.vwapDistPct >= -1.5 && opp.vwapDistPct <= 5.5 : isShort ? opp.vwapDistPct <= 1.5 && opp.vwapDistPct >= -5.5 : false;
+  const rsiMomentumOk = isLong ? opp.rsi14 >= 34 && opp.rsi14 <= 72 && opp.priceChangePct < 20 : isShort ? opp.rsi14 >= 28 && opp.rsi14 <= 68 && opp.priceChangePct > -20 : false;
+  const vwapMomentumPass = vwapOk && rsiMomentumOk;
+  const fundingSafe = isLong ? opp.fundingRate <= 5e-4 : isShort ? opp.fundingRate >= -5e-4 : false;
+  const derivTailwind = opp.oiDeltaPct >= 0.25 || (isLong ? opp.fundingRate <= 1e-4 : opp.fundingRate >= -1e-4) || opp.imbalanceRatio != null && (isLong ? opp.imbalanceRatio >= 1.05 : opp.imbalanceRatio <= 0.95);
+  const derivativesPass = fundingSafe && derivTailwind;
+  const criteria = [
+    {
+      id: "liquidity",
+      labelEn: "Liquidity & Spread",
+      labelFa: "\u0646\u0642\u062F\u06CC\u0646\u06AF\u06CC \u0648 \u0627\u0633\u067E\u0631\u062F",
+      passed: liquidityPass,
+      valueText: opp.spreadPct != null ? `$${(opp.quoteVolume24h / 1e6).toFixed(1)}M \xB7 ${opp.spreadPct.toFixed(2)}%` : `$${(opp.quoteVolume24h / 1e6).toFixed(1)}M`,
+      detailEn: "24h futures volume \u2265 $500K with executable spread \u2264 0.45%.",
+      detailFa: "\u062D\u062C\u0645 \u0645\u0639\u0627\u0645\u0644\u0627\u062A \u06F2\u06F4\u0633 \u2265 \u06F5\u06F0\u06F0 \u0647\u0632\u0627\u0631 \u062F\u0644\u0627\u0631 \u0648 \u0627\u0633\u067E\u0631\u062F \u0627\u062C\u0631\u0627\u06CC\u06CC \u2264 \u06F0.\u06F4\u06F5\u066A."
+    },
+    {
+      id: "mtf",
+      labelEn: "MTF Alignment",
+      labelFa: "\u0647\u0645\u200C\u06AF\u0631\u0627\u06CC\u06CC MTF",
+      passed: mtfPass,
+      valueText: `${alignedTf}/3 TF`,
+      detailEn: "At least 2 of 3 higher timeframes (1H/4H/1D) aligned without HTF conflict.",
+      detailFa: "\u0647\u0645\u200C\u062C\u0647\u062A\u06CC \u062D\u062F\u0627\u0642\u0644 \u06F2 \u0627\u0632 \u06F3 \u062A\u0627\u06CC\u0645\u200C\u0641\u0631\u06CC\u0645 \u06A9\u0644\u06CC\u062F\u06CC (1H/4H/1D) \u0628\u062F\u0648\u0646 \u062A\u0636\u0627\u062F \u0628\u0627 \u0631\u0648\u0646\u062F \u0627\u0635\u0644\u06CC."
+    },
+    {
+      id: "riskReward",
+      labelEn: "R:R \u2265 1.8",
+      labelFa: "\u0631\u06CC\u0633\u06A9 \u0628\u0647 \u0631\u06CC\u0648\u0627\u0631\u062F",
+      passed: rrPass,
+      valueText: `1:${opp.riskReward2.toFixed(1)}`,
+      detailEn: "Asymmetric TP2 Risk:Reward \u2265 1:1.8 with coherent SL/TP ordering.",
+      detailFa: "\u0646\u0633\u0628\u062A \u0631\u06CC\u0633\u06A9 \u0628\u0647 \u0631\u06CC\u0648\u0627\u0631\u062F \u062A\u0627\u0631\u06AF\u062A \u062F\u0648\u0645 \u062D\u062F\u0627\u0642\u0644 \u06F1:\u06F1.\u06F8 \u0628\u0627 \u0686\u06CC\u0646\u0634 \u0645\u0639\u062A\u0628\u0631 \u062D\u062F \u0636\u0631\u0631."
+    },
+    {
+      id: "trendOrSqueeze",
+      labelEn: "ADX / TTM Coil",
+      labelFa: "\u0631\u0648\u0646\u062F ADX / \u0641\u0634\u0631\u062F\u06AF\u06CC",
+      passed: trendOrSqueezePass,
+      valueText: opp.adx14 != null ? `ADX ${opp.adx14.toFixed(0)}${opp.ttmSqueeze ? " \xB7 TTM" : ""}` : opp.ttmSqueeze ? "TTM ON" : `Conf ${opp.confidence}%`,
+      detailEn: "ADX \u2265 20 directional regime or active TTM volatility squeeze.",
+      detailFa: "\u0642\u062F\u0631\u062A \u0631\u0648\u0646\u062F ADX \u2265 20 \u06CC\u0627 \u0648\u062C\u0648\u062F \u0641\u0634\u0631\u062F\u06AF\u06CC \u0627\u0646\u0641\u062C\u0627\u0631\u06CC TTM Squeeze."
+    },
+    {
+      id: "orderflow",
+      labelEn: "Orderflow & Vol",
+      labelFa: "\u062C\u0631\u06CC\u0627\u0646 \u0633\u0641\u0627\u0631\u0634 \u0648 \u062D\u062C\u0645",
+      passed: orderflowPass,
+      valueText: `${takerPct}% \xB7 ${opp.volumeRatio20.toFixed(1)}x`,
+      detailEn: "Aggressive taker delta aligned with entry plus \u2265 1.15x volume or squeeze.",
+      detailFa: "\u0647\u0645\u200C\u0633\u0648\u06CC\u06CC \u0642\u062F\u0631\u062A \u062E\u0631\u06CC\u062F/\u0641\u0631\u0648\u0634 \u0645\u0627\u0631\u06A9\u062A (Taker) \u0647\u0645\u0631\u0627\u0647 \u0628\u0627 \u062D\u062C\u0645 \u0641\u0639\u0627\u0644 \u2265 \u06F1.\u06F1\u06F5 \u0628\u0631\u0627\u0628\u0631."
+    },
+    {
+      id: "vwapMomentum",
+      labelEn: "VWAP & RSI Zone",
+      labelFa: "\u062A\u0639\u0627\u062F\u0644 VWAP \u0648 RSI",
+      passed: vwapMomentumPass,
+      valueText: opp.vwapDistPct != null ? `RSI ${opp.rsi14.toFixed(0)} \xB7 ${opp.vwapDistPct >= 0 ? "+" : ""}${opp.vwapDistPct.toFixed(1)}%` : `RSI ${opp.rsi14.toFixed(0)}`,
+      detailEn: "Healthy RSI window without vertical blow-off or extreme VWAP overextension.",
+      detailFa: "\u0645\u0648\u0645\u0646\u062A\u0648\u0645 \u0645\u062A\u0639\u0627\u062F\u0644 \u0628\u062F\u0648\u0646 \u0627\u0634\u0628\u0627\u0639 \u062E\u0637\u0631\u0646\u0627\u06A9 RSI \u0648 \u0628\u062F\u0648\u0646 \u0641\u0627\u0635\u0644\u0647 \u0627\u0641\u0631\u0627\u0637\u06CC \u0627\u0632 VWAP."
+    },
+    {
+      id: "derivatives",
+      labelEn: "Funding & OI",
+      labelFa: "\u0641\u0627\u0646\u062F\u06CC\u0646\u06AF \u0648 \u0633\u0648\u062F \u0628\u0627\u0632",
+      passed: derivativesPass,
+      valueText: `${fundingPctText} \xB7 OI ${opp.oiDeltaPct >= 0 ? "+" : ""}${opp.oiDeltaPct.toFixed(1)}%`,
+      detailEn: "Avoids crowded funding traps while supported by OI or orderbook bias.",
+      detailFa: "\u0628\u062F\u0648\u0646 \u0641\u0627\u0646\u062F\u06CC\u0646\u06AF \u0634\u0644\u0648\u063A \u0648 \u067E\u0631\u0631\u06CC\u0633\u06A9\u060C \u0628\u0627 \u062D\u0645\u0627\u06CC\u062A \u0633\u0648\u062F \u0628\u0627\u0632 (OI) \u06CC\u0627 \u062F\u0641\u062A\u0631 \u0633\u0641\u0627\u0631\u0634."
+    }
+  ];
+  const passedCount = criteria.filter((c) => c.passed).length;
+  const macroMismatch = Boolean(opp.macroContext && !opp.macroContext.btcMacroAligned);
+  const unconfirmedClose = Boolean(
+    opp.executionTiming && (!opp.executionTiming.closedBarConfirmed || opp.executionTiming.ltf15mTrigger === "COUNTER_LTF")
+  );
+  const wickRejected = Boolean(opp.executionTiming?.antiWickBlocked);
+  let hardBlockReason;
+  if (isStable) hardBlockReason = "pegged_stablecoin";
+  else if (opp.direction === "NEUTRAL") hardBlockReason = "neutral_direction";
+  else if (opp.quoteVolume24h > 0 && opp.quoteVolume24h < 25e4) hardBlockReason = "illiquid_contract";
+  else if (counterHtf) hardBlockReason = "counter_htf_conflict";
+  else if (isLong && opp.priceChangePct >= 24 || isShort && opp.priceChangePct <= -24) {
+    hardBlockReason = "exhausted_24h_extension";
+  } else if (opp.riskReward2 < 1.35 || !geometryOk) {
+    hardBlockReason = "invalid_risk_reward";
+  } else if (options.requireBtcMacroAlign && macroMismatch) {
+    hardBlockReason = "counter_btc_macro";
+  } else if (options.requireConfirmedClose && wickRejected) {
+    hardBlockReason = "anti_wick_rejection";
+  } else if (options.requireConfirmedClose && unconfirmedClose) {
+    hardBlockReason = "unconfirmed_bar_close";
+  }
+  const hardBlocked = Boolean(hardBlockReason);
+  const qualified = !hardBlocked && passedCount >= minCriteriaRequired && opp.confidence >= minConfidence;
+  const grade = passedCount >= 7 || passedCount >= 6 && opp.confidence >= 76 ? "A+" : passedCount >= 6 || opp.confidence >= 70 ? "A" : "B";
+  const sideProb = isLong ? opp.pumpProbability : isShort ? opp.dumpProbability : 0;
+  const executionBonus = opp.executionTiming?.ltf15mTrigger === "CONFIRMED_TRIGGER" && opp.executionTiming.closedBarConfirmed ? 4 : 0;
+  const riskPenalty = (opp.spoofWarning ? 8 : 0) + (wickRejected ? 6 : 0) + (macroMismatch ? 6 : 0);
+  const compositeScore = Math.round(
+    clamp2(
+      passedCount / 7 * 46 + opp.confidence * 0.34 + sideProb * 0.2 + executionBonus - riskPenalty - (hardBlocked ? 40 : 0),
+      0,
+      99
+    )
+  );
+  return {
+    qualified,
+    hardBlocked,
+    hardBlockReason,
+    passedCount,
+    totalCount: criteria.length,
+    grade,
+    compositeScore,
+    criteria
+  };
+}
+function buildOpportunityFromAnalysisResult(analysis) {
+  const topPat = analysis.patterns[0];
+  const vwap = analysis.indicators.vwap;
+  const vwapDistPct = vwap > 0 ? Number(((analysis.lastPrice - vwap) / vwap * 100).toFixed(2)) : 0;
+  return {
+    symbol: analysis.symbol,
+    baseAsset: analysis.baseAsset,
+    timeframe: analysis.timeframe,
+    lastPrice: analysis.lastPrice,
+    markPrice: analysis.markPrice,
+    priceChangePct: analysis.priceChangePct,
+    quoteVolume24h: analysis.quoteVolume24h,
+    openInterestUsd: analysis.openInterestUsd,
+    oiDeltaPct: analysis.oiDeltaPct,
+    fundingRate: analysis.fundingRate,
+    direction: analysis.direction,
+    phase: analysis.phase,
+    confidence: analysis.confidence,
+    pumpProbability: analysis.pumpProbability,
+    dumpProbability: analysis.dumpProbability,
+    sharpMoveScore: analysis.sharpMoveScore,
+    sharpMoveBias: analysis.sharpMoveBias,
+    ttmSqueeze: analysis.indicators.ttmSqueeze,
+    squeezeBars: analysis.indicators.squeezeBars,
+    cvdDivergence: analysis.indicators.cvdDivergence,
+    suspiciousVolumeScore: analysis.suspiciousVolumeScore,
+    volumeZScore: analysis.volumeZScore,
+    volumeRatio20: analysis.volumeRatio20,
+    takerBuyRatio: analysis.takerBuyRatio,
+    rsi14: analysis.indicators.rsi14,
+    adx14: analysis.indicators.adx14,
+    vwapDistPct,
+    cmf20: analysis.indicators.cmf20,
+    atrPct: analysis.indicators.atrPct,
+    bbWidthPercentile: analysis.indicators.bbWidthPercentile,
+    isSqueeze: analysis.isSqueeze,
+    imbalanceRatio: analysis.orderBook ? analysis.orderBook.imbalanceRatio : null,
+    spreadPct: analysis.orderBook ? analysis.orderBook.spreadPct : null,
+    mtfAlignment: analysis.mtf?.alignmentLabel ?? null,
+    alignedTimeframes: analysis.mtf?.alignedTimeframes ?? 0,
+    topPatternEn: topPat?.nameEn ?? null,
+    topPatternFa: topPat?.nameFa ?? null,
+    optimalEntry: analysis.tradePlan.optimalEntry,
+    stopLoss: analysis.tradePlan.stopLoss,
+    tp1: analysis.tradePlan.tp1,
+    tp2: analysis.tradePlan.tp2,
+    tp3: analysis.tradePlan.tp3,
+    support1: analysis.indicators.support1,
+    resistance1: analysis.indicators.resistance1,
+    smcZone: analysis.indicators.smcZone,
+    riskReward2: analysis.tradePlan.riskReward2,
+    suggestedMaxLeverage: analysis.tradePlan.suggestedMaxLeverage,
+    adaptiveRegime: analysis.adaptiveRegime,
+    calibratedWinProb: analysis.calibratedWinProb,
+    macroContext: analysis.macroContext,
+    executionTiming: analysis.executionTiming,
+    derivativesContext: analysis.derivativesContext,
+    spoofWarning: Boolean(analysis.orderBook?.spoofWarning),
+    summaryEn: analysis.summaryEn,
+    summaryFa: analysis.summaryFa,
+    analyzedAt: analysis.analyzedAt
+  };
+}
+
+// server/aiCryptoService.ts
+var GEMINI_FREE_MODEL = "gemini-4-hydrogen";
+var AI_CACHE_TTL_MS = 3 * 60 * 1e3;
+var AiServiceError = class extends Error {
+  constructor(message, statusCode = 502, code = "AI_UPSTREAM_ERROR") {
+    super(message);
+    this.name = "AiServiceError";
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+};
+var VALID_VERDICTS = /* @__PURE__ */ new Set([
+  "STRONG_LONG",
+  "LONG",
+  "NEUTRAL_WAIT",
+  "SHORT",
+  "STRONG_SHORT"
+]);
+var AI_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    verdict: {
+      type: Type.STRING,
+      description: "One of: STRONG_LONG, LONG, NEUTRAL_WAIT, SHORT, STRONG_SHORT"
+    },
+    confidence: {
+      type: Type.NUMBER,
+      description: "Calibrated confidence integer from 1 to 99"
+    },
+    agreesWithTechnical: {
+      type: Type.BOOLEAN,
+      description: "True if AI verdict aligns with the technical engine direction"
+    },
+    headlineFa: { type: Type.STRING },
+    headlineEn: { type: Type.STRING },
+    summaryFa: { type: Type.STRING },
+    summaryEn: { type: Type.STRING },
+    bullCaseFa: { type: Type.STRING },
+    bullCaseEn: { type: Type.STRING },
+    bearCaseFa: { type: Type.STRING },
+    bearCaseEn: { type: Type.STRING },
+    riskWarningsFa: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING }
+    },
+    riskWarningsEn: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING }
+    },
+    executionAdviceFa: { type: Type.STRING },
+    executionAdviceEn: { type: Type.STRING }
+  },
+  required: [
+    "verdict",
+    "confidence",
+    "agreesWithTechnical",
+    "headlineFa",
+    "headlineEn",
+    "summaryFa",
+    "summaryEn",
+    "bullCaseFa",
+    "bullCaseEn",
+    "bearCaseFa",
+    "bearCaseEn",
+    "riskWarningsFa",
+    "riskWarningsEn",
+    "executionAdviceFa",
+    "executionAdviceEn"
+  ]
+};
+function buildAiPromptPayload(analysis, sentiment) {
+  const opp = buildOpportunityFromAnalysisResult(analysis);
+  const qual = evaluateSignalQualification(opp, { minCriteriaRequired: 5, minConfidence: 55 });
+  const compactContext = {
+    contract: analysis.symbol,
+    baseAsset: analysis.baseAsset,
+    timeframe: analysis.timeframe,
+    price: {
+      last: analysis.lastPrice,
+      mark: analysis.markPrice,
+      change24hPct: Number(analysis.priceChangePct.toFixed(2)),
+      quoteVolume24hUsd: Math.round(analysis.quoteVolume24h)
+    },
+    derivatives: {
+      openInterestUsd: Math.round(analysis.openInterestUsd),
+      oiDeltaPct: analysis.oiDeltaPct,
+      fundingRatePct: Number((analysis.fundingRate * 100).toFixed(4)),
+      orderBookImbalance: analysis.orderBook?.imbalanceRatio ?? null,
+      spreadPct: analysis.orderBook?.spreadPct ?? null
+    },
+    engineOutput: {
+      direction: analysis.direction,
+      phase: analysis.phase,
+      confidence: analysis.confidence,
+      pumpProbability: analysis.pumpProbability,
+      dumpProbability: analysis.dumpProbability,
+      sharpMoveScore: analysis.sharpMoveScore,
+      tradePlan: {
+        action: analysis.tradePlan.action,
+        entry: analysis.tradePlan.optimalEntry,
+        stopLoss: analysis.tradePlan.stopLoss,
+        slPct: analysis.tradePlan.slDistancePct,
+        tp1: analysis.tradePlan.tp1,
+        tp2: analysis.tradePlan.tp2,
+        tp3: analysis.tradePlan.tp3,
+        rr2: analysis.tradePlan.riskReward2,
+        maxLeverage: analysis.tradePlan.suggestedMaxLeverage
+      }
+    },
+    institutionalGate: {
+      qualified: qual.qualified,
+      passedCount: `${qual.passedCount}/${qual.totalCount}`,
+      grade: qual.grade,
+      hardBlocked: qual.hardBlocked,
+      hardBlockReason: qual.hardBlockReason ?? null,
+      failedCriteria: qual.criteria.filter((c) => !c.passed).map((c) => c.id),
+      passedCriteria: qual.criteria.filter((c) => c.passed).map((c) => c.id)
+    },
+    indicators: {
+      rsi14: analysis.indicators.rsi14,
+      adx14: analysis.indicators.adx14,
+      vwap: analysis.indicators.vwap,
+      superTrend: analysis.indicators.superTrendDir,
+      ichimoku: analysis.indicators.ichimokuState,
+      ttmSqueeze: analysis.indicators.ttmSqueeze,
+      squeezeBars: analysis.indicators.squeezeBars,
+      cmf20: analysis.indicators.cmf20,
+      takerBuyRatio: analysis.takerBuyRatio,
+      volumeRatio20: analysis.volumeRatio20,
+      cvdDivergence: analysis.indicators.cvdDivergence,
+      smcZone: analysis.indicators.smcZone,
+      support1: analysis.indicators.support1,
+      resistance1: analysis.indicators.resistance1
+    },
+    mtf: analysis.mtf ? {
+      alignmentLabel: analysis.mtf.alignmentLabel,
+      alignedTimeframes: analysis.mtf.alignedTimeframes,
+      score: analysis.mtf.alignmentScore
+    } : null,
+    backtestOnRecentCandles: {
+      trades: analysis.backtest.tradesCount,
+      winRatePct: analysis.backtest.winRatePct,
+      avgRr: analysis.backtest.avgRr
+    },
+    crowdAndNewsSentiment: {
+      moodScore: sentiment.moodScore,
+      mood: sentiment.mood,
+      bullishPct: sentiment.bullishPct,
+      bearishPct: sentiment.bearishPct,
+      fearGreedValue: sentiment.fearGreedValue,
+      fearGreedLabel: sentiment.fearGreedLabel,
+      coinMentionsCount: sentiment.coinMentionsCount,
+      topHeadlines: sentiment.headlines.slice(0, 4).map((h) => ({
+        title: h.title,
+        source: h.source,
+        sentiment: h.sentiment,
+        matchedCoin: h.matchedCoin
+      }))
+    }
+  };
+  return [
+    "You are an institutional crypto perpetual futures risk & signal validation analyst.",
+    "Critically audit the provided live Toobit perpetual futures telemetry, 7-criteria qualification audit, and external crowd/news sentiment.",
+    "Do NOT invent numbers or prices outside the JSON context. Be skeptical of low-criteria, counter-HTF, high-funding-crowded, or low-ADX chop setups.",
+    "Provide concise, high-signal bilingual output in natural Persian (fa) and English (en).",
+    "Context JSON:",
+    JSON.stringify(compactContext)
+  ].join("\n");
+}
+var AiCryptoService = class {
+  constructor(deps = {}) {
+    this.cache = /* @__PURE__ */ new Map();
+    this.deps = deps;
+  }
+  getApiKey() {
+    if (this.deps.getApiKey) return this.deps.getApiKey();
+    return process.env.GEMINI_API_KEY?.trim() || void 0;
+  }
+  async callGemini(prompt) {
+    if (this.deps.generateJson) {
+      return this.deps.generateJson(prompt);
+    }
+    const apiKey = this.getApiKey();
+    if (!apiKey) {
+      throw new AiServiceError(
+        "GEMINI_API_KEY is not configured on the server environment.",
+        503,
+        "MISSING_GEMINI_API_KEY"
+      );
+    }
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    });
+    const response = await ai.models.generateContent({
+      model: GEMINI_FREE_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: "application/json",
+        responseSchema: AI_RESPONSE_SCHEMA
+      }
+    });
+    const text = response.text?.trim();
+    if (!text) {
+      throw new AiServiceError("Empty response returned by Gemini AI.", 502, "EMPTY_AI_RESPONSE");
+    }
+    return text;
+  }
+  async analyzeCrypto(symbol, timeframe = "1h", forceRefresh = false) {
+    const cacheKey = `${symbol}:${timeframe}`;
+    const now = Date.now();
+    if (!forceRefresh) {
+      const hit = this.cache.get(cacheKey);
+      if (hit && hit.expiresAt > now) {
+        return { ...hit.report, cached: true };
+      }
+    }
+    const runAnalysis = this.deps.analyzeSymbol ?? ((s, tf) => toobitService.analyzeSymbol(s, tf));
+    const runSentiment = this.deps.getSentiment ?? ((s) => socialSentimentService.getSentiment(s));
+    const [analysis, sentiment] = await Promise.all([
+      runAnalysis(symbol, timeframe),
+      runSentiment(symbol).catch(
+        () => ({
+          symbol,
+          baseAsset: symbol.split("-")[0] || symbol,
+          coinName: null,
+          moodScore: 50,
+          mood: "NEUTRAL",
+          bullishPct: 50,
+          bearishPct: 50,
+          fearGreedValue: null,
+          fearGreedLabel: null,
+          watchlistUsers: null,
+          coinMentionsCount: 0,
+          platforms: [],
+          headlines: [],
+          fetchedAt: now
+        })
+      )
+    ]);
+    const prompt = buildAiPromptPayload(analysis, sentiment);
+    let rawJsonText;
+    try {
+      rawJsonText = await this.callGemini(prompt);
+    } catch (err) {
+      if (err instanceof AiServiceError) throw err;
+      const msg = err instanceof Error ? err.message : "Gemini AI request failed";
+      const status = msg.includes("429") || msg.toLowerCase().includes("quota") ? 429 : 502;
+      throw new AiServiceError(msg, status, status === 429 ? "RATE_LIMITED" : "AI_UPSTREAM_ERROR");
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rawJsonText);
+    } catch {
+      throw new AiServiceError("Gemini returned malformed JSON analysis.", 502, "INVALID_AI_JSON");
+    }
+    const rawVerdict = String(parsed.verdict || "NEUTRAL_WAIT");
+    const verdict = VALID_VERDICTS.has(rawVerdict) ? rawVerdict : "NEUTRAL_WAIT";
+    const rawConf = Number(parsed.confidence);
+    const confidence = Number.isFinite(rawConf) ? Math.max(1, Math.min(99, Math.round(rawConf))) : analysis.confidence;
+    const toStringArray = (val) => Array.isArray(val) ? val.map((item) => String(item)).filter(Boolean).slice(0, 5) : [];
+    const report = {
+      symbol: analysis.symbol,
+      baseAsset: analysis.baseAsset,
+      timeframe: analysis.timeframe,
+      model: GEMINI_FREE_MODEL,
+      verdict,
+      confidence,
+      agreesWithTechnical: Boolean(parsed.agreesWithTechnical),
+      headlineFa: String(parsed.headlineFa || ""),
+      headlineEn: String(parsed.headlineEn || ""),
+      summaryFa: String(parsed.summaryFa || ""),
+      summaryEn: String(parsed.summaryEn || ""),
+      bullCaseFa: String(parsed.bullCaseFa || ""),
+      bullCaseEn: String(parsed.bullCaseEn || ""),
+      bearCaseFa: String(parsed.bearCaseFa || ""),
+      bearCaseEn: String(parsed.bearCaseEn || ""),
+      riskWarningsFa: toStringArray(parsed.riskWarningsFa),
+      riskWarningsEn: toStringArray(parsed.riskWarningsEn),
+      executionAdviceFa: String(parsed.executionAdviceFa || ""),
+      executionAdviceEn: String(parsed.executionAdviceEn || ""),
+      sentimentContext: {
+        moodScore: sentiment.moodScore,
+        mood: sentiment.mood,
+        fearGreedValue: sentiment.fearGreedValue,
+        fearGreedLabel: sentiment.fearGreedLabel,
+        coinMentionsCount: sentiment.coinMentionsCount
+      },
+      generatedAt: Date.now(),
+      cached: false
+    };
+    if (this.cache.size > 150) {
+      this.cache.clear();
+    }
+    this.cache.set(cacheKey, { report, expiresAt: Date.now() + AI_CACHE_TTL_MS });
+    return report;
+  }
+};
+var aiCryptoService = new AiCryptoService();
+
 // server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
@@ -4821,6 +6235,26 @@ async function createServer() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to fetch social sentiment";
       res.status(502).json({ error: msg });
+    }
+  });
+  app.post("/api/ai-analyze/:symbol", async (req, res) => {
+    const symbol = req.params.symbol;
+    const tf = parseTimeframe(req.body?.timeframe ?? req.query.timeframe);
+    const forceRefresh = Boolean(req.body?.forceRefresh);
+    if (!symbol) {
+      res.status(400).json({ error: "Missing symbol" });
+      return;
+    }
+    try {
+      const report = await aiCryptoService.analyzeCrypto(symbol, tf, forceRefresh);
+      res.json(report);
+    } catch (err) {
+      if (err instanceof AiServiceError) {
+        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : "AI analysis unavailable";
+      res.status(502).json({ error: msg, code: "AI_UPSTREAM_ERROR" });
     }
   });
   app.get("/api/webhooks/config", (_req, res) => {

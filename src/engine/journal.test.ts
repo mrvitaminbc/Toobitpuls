@@ -221,3 +221,28 @@ test('createJournalFromAlert prioritizes alert trade levels, then matching oppor
   assert.equal(fallbackEntry.tp1, 0.193);
   assert.equal(fallbackEntry.leverage, 5);
 });
+
+test('evaluateJournalEntry tracks signalPrice vs live price spotReturnPct accurately for LONG and SHORT', () => {
+  const longWithSignal = makeEntry({
+    direction: 'LONG',
+    signalPrice: 105,
+    entryPrice: 100,
+    validUntil: 1_760_028_800_000,
+  });
+  const longMetrics = evaluateJournalEntry(longWithSignal, 110.25);
+  assert.equal(longMetrics.signalPrice, 105);
+  assert.equal(longMetrics.spotReturnPct, 5);
+
+  const shortWithSignal = makeEntry({
+    direction: 'SHORT',
+    signalPrice: 200,
+    entryPrice: 205,
+    stopLoss: 212,
+    tp1: 190,
+    tp2: 180,
+    tp3: 170,
+  });
+  const shortMetrics = evaluateJournalEntry(shortWithSignal, 190);
+  assert.equal(shortMetrics.signalPrice, 200);
+  assert.equal(shortMetrics.spotReturnPct, 5);
+});

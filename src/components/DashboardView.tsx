@@ -5,8 +5,9 @@ import {
   ArrowUpRight,
   BarChart3,
   Bell,
-  BookOpenCheck,
+  Clock,
   Flame,
+  History,
   Radar,
   Star,
   TrendingUp,
@@ -43,6 +44,7 @@ interface DashboardViewProps {
   alerts: AlertEvent[];
   accuracy?: AlertAccuracySummary;
   journalEntries: JournalEntry[];
+  pendingSignalsCount?: number;
   watchlist: string[];
   loggedSymbols: Set<string>;
   minVolume24h: number;
@@ -61,6 +63,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   alerts,
   accuracy,
   journalEntries,
+  pendingSignalsCount = 0,
   watchlist,
   loggedSymbols,
   minVolume24h,
@@ -120,7 +123,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('alerts')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0C121E] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-amber-500/50 transition-colors whitespace-nowrap min-h-[38px]"
+              className="tp-well inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-amber-500/50 transition-colors whitespace-nowrap min-h-[38px]"
             >
               <Bell className="w-3.5 h-3.5 text-amber-500" />
               <span>{t.dashAlertsShortcut}</span>
@@ -137,7 +140,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('radar')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 transition-colors whitespace-nowrap min-h-[38px]"
+            className="tp-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold whitespace-nowrap min-h-[38px]"
           >
             <Radar className="w-3.5 h-3.5" />
             <span>{t.openFullRadar}</span>
@@ -150,32 +153,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         data-testid="dashboard-market-kpis"
         className="tp-panel rounded-xl grid grid-cols-2 lg:grid-cols-4 overflow-hidden"
       >
-        <div className="p-4 border-e border-b lg:border-b-0 border-slate-200/80 dark:border-slate-800/80 flex items-start justify-between gap-3">
+        <div className="p-4 border-e border-b lg:border-b-0 border-slate-200/80 dark:border-slate-800/70 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {t.dashTotalVolume}
             </div>
-            <div className="mt-1 text-xl sm:text-2xl font-extrabold font-mono-num text-slate-900 dark:text-slate-100">
-              {marketSummary.totalVolume24hUsd > 0
-                ? formatCompactUsd(marketSummary.totalVolume24hUsd)
-                : '—'}
+            <div className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+              <span className="font-mono-num">
+                {marketSummary.totalVolume24hUsd > 0
+                  ? formatCompactUsd(marketSummary.totalVolume24hUsd)
+                  : '—'}
+              </span>
             </div>
-            <div className="mt-1 text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-              <span dir="ltr">{marketSummary.totalContracts}</span> {t.liveContracts}
+            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <span dir="ltr" className="font-mono-num">{marketSummary.totalContracts}</span> {t.liveContracts}
             </div>
           </div>
-          <BarChart3 className="w-4 h-4 text-sky-500/75 shrink-0 mt-0.5" />
+          <BarChart3 className="w-4 h-4 text-blue-500/80 shrink-0 mt-0.5" />
         </div>
 
-        <div className="p-4 border-b lg:border-b-0 lg:border-e border-slate-200/80 dark:border-slate-800/80 flex items-start justify-between gap-3">
+        <div className="p-4 border-b lg:border-b-0 lg:border-e border-slate-200/80 dark:border-slate-800/70 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {t.dashOpenInterest}
             </div>
-            <div className="mt-1 text-xl sm:text-2xl font-extrabold font-mono-num text-slate-900 dark:text-slate-100">
-              {marketSummary.totalOpenInterestUsd > 0
-                ? formatCompactUsd(marketSummary.totalOpenInterestUsd)
-                : '—'}
+            <div className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+              <span className="font-mono-num">
+                {marketSummary.totalOpenInterestUsd > 0
+                  ? formatCompactUsd(marketSummary.totalOpenInterestUsd)
+                  : '—'}
+              </span>
             </div>
             <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
               <span>{t.dashAvgFunding}:</span>
@@ -189,10 +196,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </span>
             </div>
           </div>
-          <TrendingUp className="w-4 h-4 text-emerald-500/75 shrink-0 mt-0.5" />
+          <TrendingUp className="w-4 h-4 text-emerald-500/80 shrink-0 mt-0.5" />
         </div>
 
-        <div className="p-4 border-e border-slate-200/80 dark:border-slate-800/80 flex flex-col justify-between gap-2">
+        <div className="p-4 border-e border-slate-200/80 dark:border-slate-800/70 flex flex-col justify-between gap-2">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -214,7 +221,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
               </div>
             </div>
-            <Activity className="w-4 h-4 text-sky-500/75 shrink-0 mt-0.5" />
+            <Activity className="w-4 h-4 text-blue-500/80 shrink-0 mt-0.5" />
           </div>
           <div>
             <div
@@ -261,13 +268,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className="hidden sm:inline" aria-hidden="true">·</span>
               <span>
                 {t.filterSqueezeRadar}:{' '}
-                <strong dir="ltr" className="font-mono-num text-sky-500">
+                <strong dir="ltr" className="font-mono-num text-blue-500">
                   {crowdedSqueezeCount}
                 </strong>
               </span>
             </div>
           </div>
-          <Flame className="w-4 h-4 text-amber-500/75 shrink-0 mt-0.5" />
+          <Flame className="w-4 h-4 text-amber-500/80 shrink-0 mt-0.5" />
         </div>
       </div>
 
@@ -285,7 +292,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('signals')}
-            className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap"
+            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
           >
             {t.dashViewAllSignals}
           </button>
@@ -319,9 +326,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div
                     aria-hidden="true"
                     className={`absolute inset-x-0 top-0 h-[2px] ${
-                      isLong
-                        ? 'bg-gradient-to-r from-emerald-500/85 via-emerald-400/40 to-transparent'
-                        : 'bg-gradient-to-r from-rose-500/85 via-rose-400/40 to-transparent'
+                      isLong ? 'bg-emerald-500' : 'bg-rose-500'
                     }`}
                   />
 
@@ -336,7 +341,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectSymbol(sig.symbol)}
-                            className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-100 hover:text-sky-500 transition-colors truncate"
+                            className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-100 hover:text-blue-500 transition-colors truncate"
                           >
                             {sig.baseAsset}
                             <span className="text-xs font-normal text-slate-400">/{quoteAsset}</span>
@@ -390,7 +395,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
 
                     {/* Direction + Phase + MTF / Prob line */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800/80 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800/70 text-xs">
                       <div className="flex items-center gap-1.5 font-bold">
                         {isLong ? (
                           <ArrowUpRight className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -408,7 +413,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                       <div className="flex items-center gap-2 text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
                         {typeof sig.alignedTimeframes === 'number' && sig.alignedTimeframes > 0 && (
-                          <span dir="ltr" className="text-sky-500 font-semibold">
+                          <span dir="ltr" className="text-blue-500 font-semibold">
                             MTF {sig.alignedTimeframes}/3
                           </span>
                         )}
@@ -423,26 +428,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </p>
                   </div>
 
-                  {/* Levels + Action Buttons */}
-                  <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5">
-                    <div className="grid grid-cols-4 gap-1.5 text-[11px] font-mono-num">
-                      <div>
-                        <div className="text-slate-400">{t.entry}</div>
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          ${formatPrice(sig.optimalEntry)}
+                  {/* Recessed Levels Strip + Action Buttons */}
+                  <div className="space-y-2.5">
+                    <div className="tp-well rounded-lg px-2.5 py-2 grid grid-cols-4 gap-1.5 text-[11px]">
+                      <div className="min-w-0">
+                        <div className="text-slate-400 truncate">{t.entry}</div>
+                        <div className="font-bold text-blue-600 dark:text-blue-400 truncate">
+                          <span className="font-mono-num">${formatPrice(sig.optimalEntry)}</span>
                         </div>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-slate-400">SL</div>
-                        <div className="font-semibold text-rose-500">${formatPrice(sig.stopLoss)}</div>
+                        <div className="font-semibold text-rose-500 truncate">
+                          <span className="font-mono-num">${formatPrice(sig.stopLoss)}</span>
+                        </div>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-slate-400">TP1</div>
-                        <div className="font-semibold text-emerald-500">${formatPrice(sig.tp1)}</div>
+                        <div className="font-semibold text-emerald-500 truncate">
+                          <span className="font-mono-num">${formatPrice(sig.tp1)}</span>
+                        </div>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-slate-400">{t.rr}</div>
-                        <div className="font-semibold text-sky-500">1:{sig.riskReward2}</div>
+                        <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          <span className="font-mono-num">1:{sig.riskReward2}</span>
+                        </div>
                       </div>
                     </div>
 
@@ -454,17 +465,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap min-h-[34px] ${
                           isLogged
                             ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                            : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500'
+                            : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500'
                         }`}
                       >
-                        <BookOpenCheck className="w-3.5 h-3.5" />
+                        <History className="w-3.5 h-3.5" />
                         <span>{isLogged ? t.loggedDone : t.logToJournal}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => onSelectSymbol(sig.symbol)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold hover:bg-sky-500 transition-colors whitespace-nowrap min-h-[34px]"
+                        className="tp-btn-primary inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap min-h-[34px]"
                       >
                         <Zap className="w-3.5 h-3.5" />
                         <span>{t.analyzeBtn}</span>
@@ -486,7 +497,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="tp-panel rounded-xl lg:col-span-7 flex flex-col justify-between overflow-hidden"
         >
           <div>
-            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
+            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-slate-800/70 flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                   {t.dashMarketSummaryTitle}
@@ -498,7 +509,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('market')}
-                className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
               >
                 {t.dashViewAllMarket}
               </button>
@@ -506,12 +517,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* 24h Extreme Movers Hairline Strip */}
             {(marketSummary.topGainer || marketSummary.topLoser) && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 border-b border-slate-200/80 dark:border-slate-800/80 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 border-b border-slate-200/80 dark:border-slate-800/70 text-xs">
                 {marketSummary.topGainer && (
                   <button
                     type="button"
                     onClick={() => onSelectSymbol(marketSummary.topGainer!.symbol)}
-                    className="px-4 py-2.5 flex items-center justify-between gap-2 sm:border-e border-b sm:border-b-0 border-slate-200/80 dark:border-slate-800/80 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors text-start"
+                    className="px-4 py-2.5 flex items-center justify-between gap-2 sm:border-e border-b sm:border-b-0 border-slate-200/80 dark:border-slate-800/70 hover:bg-slate-50/70 dark:hover:bg-white/[0.02] transition-colors text-start"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <ArrowUpRight className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -532,7 +543,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectSymbol(marketSummary.topLoser!.symbol)}
-                    className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors text-start"
+                    className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/70 dark:hover:bg-white/[0.02] transition-colors text-start"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <ArrowDownRight className="w-3.5 h-3.5 text-rose-500 shrink-0" />
@@ -562,7 +573,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/45 text-[11px] text-slate-500 dark:text-slate-400">
+                    <tr className="border-b border-slate-200/80 dark:border-slate-800/70 bg-slate-50/60 dark:bg-[#090D14] text-[11px] text-slate-500 dark:text-slate-400">
                       <th className="py-2.5 px-3 text-start font-semibold whitespace-nowrap">{t.colPair}</th>
                       <th className="py-2.5 px-3 text-end font-semibold whitespace-nowrap">{t.colPrice}</th>
                       <th className="py-2.5 px-3 text-end font-semibold whitespace-nowrap">{t.colChange24h}</th>
@@ -578,7 +589,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       return (
                         <tr
                           key={tk.symbol}
-                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/35 transition-colors"
+                          className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02] transition-colors"
                         >
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <div className="flex items-center gap-2">
@@ -597,7 +608,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onSelectSymbol(tk.symbol)}
-                                className="font-bold text-slate-900 dark:text-slate-100 hover:text-sky-500 transition-colors"
+                                className="font-bold text-slate-900 dark:text-slate-100 hover:text-blue-500 transition-colors"
                               >
                                 {tk.baseAsset}
                                 <span className="text-slate-400 font-normal">/{quoteAsset}</span>
@@ -637,13 +648,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Mini-Journal Widget */}
+        {/* Mini-History Widget */}
         <div
           data-testid="dashboard-mini-journal"
           className="tp-panel rounded-xl lg:col-span-5 flex flex-col justify-between overflow-hidden"
         >
           <div>
-            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3">
+            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-slate-800/70 flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                   {t.dashMiniJournalTitle}
@@ -655,23 +666,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('journal')}
-                className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
               >
                 {t.dashOpenFullJournal}
               </button>
             </div>
 
             {/* 4-Metric Hairline Strip */}
-            <div className="grid grid-cols-4 border-b border-slate-200/80 dark:border-slate-800/80 text-xs">
-              <div className="p-3 border-e border-slate-200/80 dark:border-slate-800/80">
+            <div className="grid grid-cols-4 border-b border-slate-200/80 dark:border-slate-800/70 text-xs">
+              <div className="p-3 border-e border-slate-200/80 dark:border-slate-800/70">
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {t.journalFilterOpen}
                 </div>
-                <div dir="ltr" className="mt-0.5 text-sm font-extrabold font-mono-num text-sky-500">
+                <div dir="ltr" className="mt-0.5 text-sm font-extrabold font-mono-num text-blue-500">
                   {miniJournal.stats.openCount}
                 </div>
               </div>
-              <div className="p-3 border-e border-slate-200/80 dark:border-slate-800/80">
+              <div className="p-3 border-e border-slate-200/80 dark:border-slate-800/70">
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {t.journalKpiWinRate}
                 </div>
@@ -679,7 +690,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {miniJournal.stats.winRatePct}%
                 </div>
               </div>
-              <div className="p-3 border-e border-slate-200/80 dark:border-slate-800/80">
+              <div className="p-3 border-e border-slate-200/80 dark:border-slate-800/70">
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {t.journalRMultiple}
                 </div>
@@ -709,16 +720,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
+            {pendingSignalsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate('journal')}
+                className="w-full px-4 py-2 border-b border-slate-200/70 dark:border-slate-800/70 bg-amber-500/[0.06] flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 transition-colors text-start"
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0 text-amber-500" />
+                <span className="truncate">
+                  {t.historyPendingQueueBanner.replace('{count}', String(pendingSignalsCount))}
+                </span>
+              </button>
+            )}
+
             {miniJournal.recentRows.length === 0 ? (
               <div className="p-6 text-center space-y-3">
-                <BookOpenCheck className="w-7 h-7 mx-auto text-slate-400 opacity-60" />
+                <History className="w-7 h-7 mx-auto text-slate-400 opacity-60" />
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs mx-auto">
                   {t.dashMiniJournalEmpty}
                 </p>
                 <button
                   type="button"
                   onClick={() => onNavigate('signals')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500 transition-colors"
+                  className="tp-well inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500 transition-colors"
                 >
                   <Activity className="w-3.5 h-3.5" />
                   <span>{t.dashBrowseSignals}</span>
@@ -728,6 +752,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
                 {miniJournal.recentRows.map(({ entry, metrics }) => {
                   const isLong = entry.direction === 'LONG';
+                  const livePrice = livePriceMap[entry.symbol] ?? metrics.currentPrice;
+                  const movePositive = metrics.rawMovePct >= 0;
                   const isPositive = metrics.pnlUsd >= 0;
                   const { quoteAsset } = getPairAssets(entry.symbol);
                   return (
@@ -735,7 +761,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       key={entry.id}
                       type="button"
                       onClick={() => onSelectSymbol(entry.symbol)}
-                      className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/75 dark:hover:bg-slate-800/35 transition-colors text-start"
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/75 dark:hover:bg-white/[0.02] transition-colors text-start"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 text-xs">
@@ -748,14 +774,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </span>
                           <span className="text-slate-400" aria-hidden="true">·</span>
                           <span dir="ltr" className="font-mono-num text-slate-400">
-                            {entry.leverage}x
+                            {entry.timeframe}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                          <span>{getJournalStatusLabel(entry.status, lang)}</span>
+                        <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-medium text-slate-600 dark:text-slate-300">
+                            {getJournalStatusLabel(entry.status, lang)}
+                          </span>
                           <span aria-hidden="true">·</span>
-                          <span dir="ltr" className="font-mono-num">
-                            ${formatPrice(entry.entryPrice)} → ${formatPrice(metrics.currentPrice)}
+                          <span dir="ltr" className="font-mono-num text-slate-700 dark:text-slate-300">
+                            ${formatPrice(entry.entryPrice)} →{' '}
+                            <span className="text-blue-600 dark:text-blue-400 font-semibold">
+                              ${formatPrice(livePrice)}
+                            </span>
                           </span>
                         </div>
                       </div>
@@ -764,11 +795,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div
                           dir="ltr"
                           className={`text-xs font-extrabold ${
-                            isPositive ? 'text-emerald-500' : 'text-rose-500'
+                            movePositive ? 'text-emerald-500' : 'text-rose-500'
                           }`}
                         >
-                          {metrics.leveragedPnlPct >= 0 ? '+' : ''}
-                          {metrics.leveragedPnlPct}%
+                          {formatPercent(metrics.rawMovePct)}
                         </div>
                         <div
                           dir="ltr"
@@ -776,9 +806,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             isPositive ? 'text-emerald-500/80' : 'text-rose-500/80'
                           }`}
                         >
-                          {metrics.pnlUsd >= 0 ? '+' : '-'}${Math.abs(metrics.pnlUsd).toFixed(2)} (
-                          {metrics.rMultiple >= 0 ? '+' : ''}
-                          {metrics.rMultiple}R)
+                          {metrics.leveragedPnlPct >= 0 ? '+' : ''}
+                          {metrics.leveragedPnlPct}% ({entry.leverage}x)
                         </div>
                       </div>
                     </button>

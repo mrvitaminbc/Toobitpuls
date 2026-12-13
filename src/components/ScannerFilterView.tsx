@@ -53,10 +53,11 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
               {t.scannerFilterTitle}
             </h2>
             <span
-              className="text-xs font-mono-num font-semibold text-sky-600 dark:text-sky-400"
+              className="text-xs font-semibold text-sky-600 dark:text-sky-400"
               data-testid="scanner-filter-match-count"
             >
-              {t.scannerFilterMatched}: {matchedCount} / {totalCount}
+              {t.scannerFilterMatched}:{' '}
+              <span className="font-mono-num">{matchedCount} / {totalCount}</span>
             </span>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -74,8 +75,8 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             }
             className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap min-h-[32px] ${
               isRsi70Preset
-                ? 'border-sky-500 bg-sky-600 text-white'
-                : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500'
+                ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
+                : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500'
             }`}
           >
             {t.scannerFilterPresetRsi70}
@@ -90,8 +91,8 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             }
             className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap min-h-[32px] ${
               isVol200Preset
-                ? 'border-sky-500 bg-sky-600 text-white'
-                : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500'
+                ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
+                : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500'
             }`}
           >
             {t.scannerFilterPresetVol200}
@@ -108,8 +109,8 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             }
             className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap min-h-[32px] ${
               isNearSupportPreset
-                ? 'border-sky-500 bg-sky-600 text-white'
-                : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500'
+                ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
+                : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500'
             }`}
           >
             {t.scannerFilterPresetSupport}
@@ -128,8 +129,8 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             }
             className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap min-h-[32px] ${
               isMtfSqueezePreset
-                ? 'border-sky-500 bg-sky-600 text-white'
-                : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 hover:border-sky-500 hover:text-sky-500'
+                ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
+                : 'tp-well text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500'
             }`}
           >
             {t.scannerFilterPresetMtfSqueeze}
@@ -178,7 +179,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             data-testid="filter-rsi-select"
             value={filters.rsiCondition}
             onChange={(e) => update({ rsiCondition: e.target.value as RsiFilterMode })}
-            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
+            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
           >
             <option value="ANY">{t.scannerFilterRsiAny}</option>
             <option value="OVERBOUGHT_70">{t.scannerFilterRsiOverbought}</option>
@@ -201,7 +202,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
                   const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
                   update({ rsiMin: val });
                 }}
-                className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2 py-1 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2 py-1 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
               />
               <input
                 type="number"
@@ -214,7 +215,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
                   const val = Math.max(0, Math.min(100, Number(e.target.value) || 100));
                   update({ rsiMax: val });
                 }}
-                className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2 py-1 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2 py-1 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
               />
             </div>
           )}
@@ -233,7 +234,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             data-testid="filter-vol-select"
             value={String(filters.minVolumeRatio)}
             onChange={(e) => update({ minVolumeRatio: Number(e.target.value) })}
-            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
+            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
           >
             <option value="0">{t.scannerFilterVolAny}</option>
             <option value="1.5">{t.scannerFilterVol150}</option>
@@ -258,7 +259,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             onChange={(e) =>
               update({ proximityFilter: e.target.value as ProximityFilterMode })
             }
-            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
+            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
           >
             <option value="ANY">{t.scannerFilterProxAny}</option>
             <option value="NEAR_SUPPORT">{t.scannerFilterProxSupport}</option>
@@ -287,7 +288,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
                   const val = Math.max(0.5, Math.min(10, Number(e.target.value) || 2.5));
                   update({ proximityThresholdPct: val });
                 }}
-                className="w-20 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2 py-1 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                className="w-20 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2 py-1 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
               />
             </div>
           )}
@@ -306,7 +307,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             data-testid="filter-min-conf"
             value={String(filters.minConfidence)}
             onChange={(e) => update({ minConfidence: Number(e.target.value) })}
-            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2.5 py-2 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
+            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2.5 py-2 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
           >
             <option value="0">0%+</option>
             <option value="55">55%+</option>
@@ -329,7 +330,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             data-testid="filter-mtf-select"
             value={String(filters.minAlignedTimeframes)}
             onChange={(e) => update({ minAlignedTimeframes: Number(e.target.value) })}
-            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2.5 py-2 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
+            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2.5 py-2 text-xs font-mono-num text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
           >
             <option value="0">0/3+</option>
             <option value="1">1/3+</option>
@@ -351,7 +352,7 @@ export const ScannerFilterView: React.FC<ScannerFilterViewProps> = ({
             data-testid="filter-funding-select"
             value={filters.fundingBias}
             onChange={(e) => update({ fundingBias: e.target.value as FundingBiasMode })}
-            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0B111E] px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
+            className="w-full rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C1017] px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500 min-h-[38px]"
           >
             <option value="ANY">{t.scannerFilterFundingAny}</option>
             <option value="NEGATIVE">{t.scannerFilterFundingNeg}</option>

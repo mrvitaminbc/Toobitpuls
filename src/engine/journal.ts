@@ -7,9 +7,12 @@ import type {
   ScannerOpportunity,
 } from '../types/futures';
 import { classifyAlertSide } from '../utils/alerts';
+import { getSignalValidityDurationMs } from '../utils/signalLifecycle';
 
 export interface EvaluatedJournalMetrics {
   currentPrice: number;
+  signalPrice: number;
+  spotReturnPct: number;
   rawMovePct: number;
   leveragedPnlPct: number;
   pnlUsd: number;
@@ -69,6 +72,18 @@ export function evaluateJournalEntry(
   const priceDelta = isLong ? refPrice - entry.entryPrice : entry.entryPrice - refPrice;
   const rMultiple = riskDist > 0 ? priceDelta / riskDist : 0;
 
+  const signalPrice =
+    entry.signalPrice && entry.signalPrice > 0 ? entry.signalPrice : entry.entryPrice;
+  const spotComparePrice =
+    livePrice && livePrice > 0 ? livePrice : refPrice;
+  const spotReturnRatio =
+    signalPrice > 0
+      ? isLong
+        ? (spotComparePrice - signalPrice) / signalPrice
+        : (signalPrice - spotComparePrice) / signalPrice
+      : 0;
+  const spotReturnPct = Number((spotReturnRatio * 100).toFixed(2));
+
   let suggestedStatus: JournalStatus = entry.status;
   if (entry.status === 'OPEN' && livePrice && livePrice > 0) {
     if (isLong) {
@@ -86,6 +101,8 @@ export function evaluateJournalEntry(
 
   return {
     currentPrice: refPrice,
+    signalPrice,
+    spotReturnPct,
     rawMovePct: Number(rawMovePct.toFixed(2)),
     leveragedPnlPct: Number(leveragedPnlPct.toFixed(2)),
     pnlUsd: Number(pnlUsd.toFixed(2)),
@@ -156,16 +173,25 @@ export function createJournalFromOpportunity(
 ): JournalEntry | null {
   if (opp.direction === 'NEUTRAL') return null;
   const now = Date.now();
+  const issuedAt = opp.issuedAt && opp.issuedAt > 0 ? opp.issuedAt : now;
+  const validUntil =
+    opp.validUntil && opp.validUntil > issuedAt
+      ? opp.validUntil
+      : issuedAt + getSignalValidityDurationMs(opp.timeframe);
   return {
-    id: `${opp.symbol}-${opp.timeframe}-${now}`,
+    id: `${opp.symbol}-${opp.timeframe}-${issuedAt}`,
     createdAt: now,
     updatedAt: now,
+    issuedAt,
+    filledAt: now,
+    validUntil,
     symbol: opp.symbol,
     baseAsset: opp.baseAsset,
     timeframe: opp.timeframe,
     direction: opp.direction,
     phase: opp.phase,
     confidence: opp.confidence,
+    signalPrice: opp.lastPrice || opp.optimalEntry,
     entryPrice: opp.optimalEntry || opp.lastPrice,
     stopLoss: opp.stopLoss,
     tp1: opp.tp1,
@@ -190,12 +216,14 @@ export function createJournalFromAnalysis(
     id: `${analysis.symbol}-${analysis.timeframe}-${now}`,
     createdAt: now,
     updatedAt: now,
+    validUntil: now + getSignalValidityDurationMs(analysis.timeframe),
     symbol: analysis.symbol,
     baseAsset: analysis.baseAsset,
     timeframe: analysis.timeframe,
     direction: analysis.direction,
     phase: analysis.phase,
     confidence: analysis.confidence,
+    signalPrice: analysis.lastPrice || analysis.tradePlan.optimalEntry,
     entryPrice: analysis.tradePlan.optimalEntry || analysis.lastPrice,
     stopLoss: analysis.tradePlan.stopLoss,
     tp1: analysis.tradePlan.tp1,
@@ -272,14 +300,16 @@ export function createJournalFromAlert(
 
   return {
     id: `${alert.symbol}-alert-${now}`,
-    createdAt: now,
+    createdAt: alert.timestamp || now,
     updatedAt: now,
+    validUntil: (alert.timestamp || now) + getSignalValidityDurationMs(alert.timeframe),
     symbol: alert.symbol,
     baseAsset: alert.baseAsset,
     timeframe: alert.timeframe,
     direction,
     phase: alert.phase,
     confidence: alert.confidence,
+    signalPrice: alert.price || entryPrice,
     entryPrice,
     stopLoss,
     tp1,

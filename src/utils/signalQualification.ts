@@ -10,6 +10,8 @@ import { isPeggedStablecoin } from './alerts';
 export interface SignalQualificationOptions {
   minConfidence?: number;
   minCriteriaRequired?: number; // out of 7 (default 5)
+  requireConfirmedClose?: boolean;
+  requireBtcMacroAlign?: boolean;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -184,6 +186,13 @@ export function evaluateSignalQualification(
 
   const passedCount = criteria.filter((c) => c.passed).length;
 
+  const macroMismatch = Boolean(opp.macroContext && !opp.macroContext.btcMacroAligned);
+  const unconfirmedClose = Boolean(
+    opp.executionTiming &&
+      (!opp.executionTiming.closedBarConfirmed || opp.executionTiming.ltf15mTrigger === 'COUNTER_LTF'),
+  );
+  const wickRejected = Boolean(opp.executionTiming?.antiWickBlocked);
+
   // Hard Safety Disqualifiers
   let hardBlockReason: string | undefined;
   if (isStable) hardBlockReason = 'pegged_stablecoin';
@@ -194,6 +203,12 @@ export function evaluateSignalQualification(
     hardBlockReason = 'exhausted_24h_extension';
   } else if (opp.riskReward2 < 1.35 || !geometryOk) {
     hardBlockReason = 'invalid_risk_reward';
+  } else if (options.requireBtcMacroAlign && macroMismatch) {
+    hardBlockReason = 'counter_btc_macro';
+  } else if (options.requireConfirmedClose && wickRejected) {
+    hardBlockReason = 'anti_wick_rejection';
+  } else if (options.requireConfirmedClose && unconfirmedClose) {
+    hardBlockReason = 'unconfirmed_bar_close';
   }
 
   const hardBlocked = Boolean(hardBlockReason);
@@ -210,11 +225,20 @@ export function evaluateSignalQualification(
         : 'B';
 
   const sideProb = isLong ? opp.pumpProbability : isShort ? opp.dumpProbability : 0;
+  const executionBonus =
+    opp.executionTiming?.ltf15mTrigger === 'CONFIRMED_TRIGGER' && opp.executionTiming.closedBarConfirmed
+      ? 4
+      : 0;
+  const riskPenalty =
+    (opp.spoofWarning ? 8 : 0) + (wickRejected ? 6 : 0) + (macroMismatch ? 6 : 0);
+
   const compositeScore = Math.round(
     clamp(
       (passedCount / 7) * 46 +
         opp.confidence * 0.34 +
-        sideProb * 0.2 -
+        sideProb * 0.2 +
+        executionBonus -
+        riskPenalty -
         (hardBlocked ? 40 : 0),
       0,
       99,
@@ -289,6 +313,12 @@ export function buildOpportunityFromAnalysisResult(
     smcZone: analysis.indicators.smcZone,
     riskReward2: analysis.tradePlan.riskReward2,
     suggestedMaxLeverage: analysis.tradePlan.suggestedMaxLeverage,
+    adaptiveRegime: analysis.adaptiveRegime,
+    calibratedWinProb: analysis.calibratedWinProb,
+    macroContext: analysis.macroContext,
+    executionTiming: analysis.executionTiming,
+    derivativesContext: analysis.derivativesContext,
+    spoofWarning: Boolean(analysis.orderBook?.spoofWarning),
     summaryEn: analysis.summaryEn,
     summaryFa: analysis.summaryFa,
     analyzedAt: analysis.analyzedAt,

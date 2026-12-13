@@ -146,7 +146,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
             }}
             placeholder={t.searchPlaceholder}
             aria-label={t.searchPlaceholder}
-            className="w-full rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0C121E] ps-9 pe-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-sky-500 min-h-[40px]"
+            className="tp-well w-full rounded-xl ps-9 pe-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 min-h-[40px]"
           />
         </div>
       </div>
@@ -204,7 +204,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
 
           <div className="p-3.5">
             <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{t.marketTotalVol}</div>
-            <div className="mt-1 font-mono-num text-base font-extrabold text-sky-500">
+            <div className="mt-1 font-mono-num text-base font-extrabold text-blue-600 dark:text-blue-400">
               {formatCompactUsd(pulseStats.totalVol)}
             </div>
           </div>
@@ -212,7 +212,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
       )}
 
       {/* Segmented Category Tabs */}
-      <div className="flex items-center gap-1 p-1 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-[#0C121E]/85 overflow-x-auto">
+      <div className="tp-well flex items-center gap-1 p-1 rounded-xl overflow-x-auto">
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -223,8 +223,8 @@ export const MarketView: React.FC<MarketViewProps> = ({
             }}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
               tab === item.id
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/70 dark:hover:bg-slate-800/50'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/70 dark:hover:bg-[#151C28]'
             }`}
           >
             {item.label}
@@ -249,7 +249,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                 setQuery('');
                 setTab('ALL');
               }}
-              className="mt-4 px-4 py-2 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-500"
+              className="tp-btn-primary mt-4 px-4 py-2 rounded-lg text-xs font-semibold"
             >
               {t.resetFilters}
             </button>
@@ -258,7 +258,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse" data-testid="market-table">
               <thead>
-                <tr className="border-b border-slate-200/80 dark:border-slate-800/80 text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-900/50">
+                <tr className="border-b border-slate-200/80 dark:border-slate-800/80 text-slate-500 dark:text-slate-400 bg-slate-50/80 dark:bg-[#090D14]">
                   <th className="py-3 px-3 text-start font-semibold whitespace-nowrap">{t.colPair}</th>
                   <th className="py-3 px-3 text-end font-semibold whitespace-nowrap">
                     <button type="button" onClick={() => handleSort('lastPrice')} className="hover:text-slate-900 dark:hover:text-slate-100">
@@ -392,7 +392,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onSelectSymbol(row.symbol)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-900 dark:bg-slate-800 text-white dark:text-sky-400 hover:bg-sky-600 dark:hover:bg-sky-600 dark:hover:text-white transition-colors font-semibold min-h-[34px]"
+                          className="tp-well inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-slate-800 dark:text-blue-400 hover:bg-blue-600 hover:text-white hover:border-blue-600 dark:hover:bg-blue-600 dark:hover:text-white transition-colors font-semibold min-h-[34px]"
                         >
                           <Zap className="w-3 h-3" />
                           <span>{t.analyzeBtn}</span>

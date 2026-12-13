@@ -1,4 +1,9 @@
 import { analyzeFuturesSymbol } from '../src/engine/analyzer';
+import {
+  computeBtcMacroSnapshot,
+  OrderBookSpoofTracker,
+  type BtcMacroSnapshot,
+} from '../src/engine/institutionalQuant';
 import type {
   AlertAccuracySummary,
   AlertEvent,
@@ -10,6 +15,7 @@ import type {
   OrderBookSnapshot,
   RecentTrade,
   ScannerOpportunity,
+  SelfCalibrationSummary,
   Timeframe,
 } from '../src/types/futures';
 import {
@@ -24,6 +30,11 @@ import {
   evaluateAlertOutcomeWithPrice,
   initializeOutcomeFromAlert,
 } from '../src/utils/alertTracker';
+import { CrossExchangeReferenceService } from '../src/utils/crossExchangeRef';
+import {
+  resolveSignalLifecycle,
+  type SignalLifecycleRecord,
+} from '../src/utils/signalLifecycle';
 import { webhookNotifier } from './webhookNotifier';
 
 const BASE_URL = 'https://api.toobit.com';
@@ -142,9 +153,14 @@ class ToobitFuturesService {
   private activeScanPromises = new Map<Timeframe, Promise<ScannerOpportunity[]>>();
   private analysisCache = new Map<string, { data: AnalysisResult; expiresAt: number }>();
   private htfCandleCache = new Map<string, { candles: Candle[]; expiresAt: number }>();
+  private ltf15mCache = new Map<string, { candles: Candle[]; expiresAt: number }>();
+  private btcMacroCache: { snapshot: BtcMacroSnapshot | null; expiresAt: number } | null = null;
+  private spoofTracker = new OrderBookSpoofTracker();
+  private crossExchangeRef = new CrossExchangeReferenceService();
   private alerts: AlertEvent[] = [];
   private alertOutcomes = new Map<string, AlertOutcomeRecord>();
   private alertCooldown = new Map<string, { time: number; probability: number; qualityScore: number }>();
+  private signalLifecycleMap = new Map<string, SignalLifecycleRecord>();
 
   private dirtyTickers = new Map<string, MarketTicker>();
   private streamListeners = new Set<StreamListener>();
@@ -626,6 +642,49 @@ class ToobitFuturesService {
     return fresh;
   }
 
+  private async fetchCachedLtf15m(symbol: string): Promise<Candle[] | undefined> {
+    const now = Date.now();
+    const cached = this.ltf15mCache.get(symbol);
+    if (cached && cached.expiresAt > now) {
+      return cached.candles;
+    }
+    try {
+      const candles = await this.fetchKlines(symbol, '15m', 65);
+      if (candles.length >= 30) {
+        if (this.ltf15mCache.size > 500) this.ltf15mCache.clear();
+        this.ltf15mCache.set(symbol, { candles, expiresAt: now + 45_000 });
+        return candles;
+      }
+    } catch {
+      // Optional LTF refinement
+    }
+    return undefined;
+  }
+
+  private async fetchCachedBtcMacro(): Promise<BtcMacroSnapshot | null> {
+    const now = Date.now();
+    if (this.btcMacroCache && this.btcMacroCache.expiresAt > now) {
+      return this.btcMacroCache.snapshot;
+    }
+    try {
+      const [btc1h, btc4h] = await Promise.all([
+        this.fetchCachedHtfKlines('BTC-SWAP-USDT', '1h', 90),
+        this.fetchCachedHtfKlines('BTC-SWAP-USDT', '4h', 60).catch(() => undefined),
+      ]);
+      const snapshot = computeBtcMacroSnapshot(btc1h, btc4h);
+      this.btcMacroCache = { snapshot, expiresAt: now + 90_000 };
+      return snapshot;
+    } catch {
+      return this.btcMacroCache?.snapshot ?? null;
+    }
+  }
+
+  private getCurrentCalibration(): SelfCalibrationSummary | undefined {
+    if (this.alertOutcomes.size === 0) return undefined;
+    const outcomes = Array.from(this.alertOutcomes.values());
+    return computeAlertAccuracySummary(outcomes).calibration;
+  }
+
   public async fetchOrderBook(symbol: string, limit = 30): Promise<OrderBookSnapshot | null> {
     try {
       const raw = await fetchJson<RawDepth>(
@@ -660,7 +719,7 @@ class ToobitFuturesService {
         null,
       );
 
-      return {
+      const rawSnapshot: OrderBookSnapshot = {
         bids,
         asks,
         bidDepthUsd,
@@ -671,6 +730,7 @@ class ToobitFuturesService {
         largestAskWall,
         updatedAt: raw.t || Date.now(),
       };
+      return this.spoofTracker.annotate(symbol, rawSnapshot);
     } catch {
       return null;
     }
@@ -721,26 +781,37 @@ class ToobitFuturesService {
     const ticker = this.tickerMap.get(symbol);
     const { baseAsset } = parseAssetName(symbol);
 
-    const [candles, orderBook, recentTrades, htf1h, htf4h, htf1d] = await Promise.all([
-      this.fetchKlines(symbol, timeframe, 260),
-      this.fetchOrderBook(symbol, 30),
-      this.fetchRecentTrades(symbol, 40),
-      timeframe === '1h'
-        ? Promise.resolve<Candle[] | undefined>(undefined)
-        : this.fetchCachedHtfKlines(symbol, '1h', 110).catch(() => undefined),
-      timeframe === '4h'
-        ? Promise.resolve<Candle[] | undefined>(undefined)
-        : this.fetchCachedHtfKlines(symbol, '4h', 110).catch(() => undefined),
-      timeframe === '1d'
-        ? Promise.resolve<Candle[] | undefined>(undefined)
-        : this.fetchCachedHtfKlines(symbol, '1d', 90).catch(() => undefined),
-    ]);
+    const [candles, orderBook, recentTrades, htf1h, htf4h, htf1d, candles15m, btcMacro, externalDerivatives] =
+      await Promise.all([
+        this.fetchKlines(symbol, timeframe, 260),
+        this.fetchOrderBook(symbol, 30),
+        this.fetchRecentTrades(symbol, 40),
+        timeframe === '1h'
+          ? Promise.resolve<Candle[] | undefined>(undefined)
+          : this.fetchCachedHtfKlines(symbol, '1h', 110).catch(() => undefined),
+        timeframe === '4h'
+          ? Promise.resolve<Candle[] | undefined>(undefined)
+          : this.fetchCachedHtfKlines(symbol, '4h', 110).catch(() => undefined),
+        timeframe === '1d'
+          ? Promise.resolve<Candle[] | undefined>(undefined)
+          : this.fetchCachedHtfKlines(symbol, '1d', 90).catch(() => undefined),
+        timeframe === '15m'
+          ? Promise.resolve<Candle[] | undefined>(undefined)
+          : this.fetchCachedLtf15m(symbol),
+        this.fetchCachedBtcMacro(),
+        this.crossExchangeRef
+          .fetchReferenceDerivatives(symbol, ticker?.lastPrice)
+          .catch(() => null),
+      ]);
 
     const analysis = analyzeFuturesSymbol({
       symbol,
       baseAsset: ticker?.baseAsset ?? baseAsset,
       timeframe,
       candles,
+      candles15m: timeframe === '15m' ? candles : candles15m,
+      btcMacro,
+      externalDerivatives,
       mtfCandles: {
         tf1h: timeframe === '1h' ? candles : htf1h,
         tf4h: timeframe === '4h' ? candles : htf4h,
@@ -810,6 +881,13 @@ class ToobitFuturesService {
     const vwap = analysis.indicators.vwap;
     const vwapDistPct =
       vwap > 0 ? Number((((analysis.lastPrice - vwap) / vwap) * 100).toFixed(2)) : 0;
+    const lifecycle = resolveSignalLifecycle(
+      this.signalLifecycleMap,
+      analysis.symbol,
+      analysis.timeframe,
+      analysis.direction,
+      analysis.analyzedAt || Date.now(),
+    );
     return {
       symbol: analysis.symbol,
       baseAsset: analysis.baseAsset,
@@ -858,6 +936,14 @@ class ToobitFuturesService {
       smcZone: analysis.indicators.smcZone,
       riskReward2: analysis.tradePlan.riskReward2,
       suggestedMaxLeverage: analysis.tradePlan.suggestedMaxLeverage,
+      adaptiveRegime: analysis.adaptiveRegime,
+      calibratedWinProb: analysis.calibratedWinProb,
+      macroContext: analysis.macroContext,
+      executionTiming: analysis.executionTiming,
+      derivativesContext: analysis.derivativesContext,
+      spoofWarning: Boolean(analysis.orderBook?.spoofWarning),
+      issuedAt: lifecycle?.issuedAt,
+      validUntil: lifecycle?.validUntil,
       summaryEn: analysis.summaryEn,
       summaryFa: analysis.summaryFa,
       analyzedAt: analysis.analyzedAt,
@@ -961,7 +1047,9 @@ class ToobitFuturesService {
         return bScore - aScore;
       });
 
-      // Pass 2: Enrich top 80 highest-conviction candidates + watchlist with full 1H/4H/1D MTF klines & live orderbook depth
+      const btcMacro = await this.fetchCachedBtcMacro();
+
+      // Pass 2: Enrich top 80 highest-conviction candidates + watchlist with full 1H/4H/1D MTF, 15m LTF, Orderbook Anti-Spoofing & Cross-Exchange Derivatives
       const enrichSet = new Set<string>(rankedInitial.slice(0, 80).map((o) => o.symbol));
       for (const sym of extraSymbols) {
         if (resultsBySymbol.has(sym)) enrichSet.add(sym);
@@ -977,7 +1065,8 @@ class ToobitFuturesService {
               const candles = candleCache.get(sym);
               if (!latestTicker || !candles) continue;
 
-              const [orderBook, htf1h, htf4h, htf1d] = await Promise.all([
+              const isTopLead = rankedInitial.slice(0, 24).some((o) => o.symbol === sym);
+              const [orderBook, htf1h, htf4h, htf1d, candles15m, externalDerivatives] = await Promise.all([
                 this.fetchOrderBook(sym, 20),
                 timeframe === '1h'
                   ? Promise.resolve(candles)
@@ -988,6 +1077,14 @@ class ToobitFuturesService {
                 timeframe === '1d'
                   ? Promise.resolve(candles)
                   : this.fetchCachedHtfKlines(sym, '1d', 90).catch(() => undefined),
+                timeframe === '15m'
+                  ? Promise.resolve(candles)
+                  : this.fetchCachedLtf15m(sym),
+                isTopLead
+                  ? this.crossExchangeRef
+                      .fetchReferenceDerivatives(sym, latestTicker.lastPrice)
+                      .catch(() => null)
+                  : Promise.resolve(null),
               ]);
 
               const analysis = analyzeFuturesSymbol({
@@ -995,6 +1092,9 @@ class ToobitFuturesService {
                 baseAsset: latestTicker.baseAsset,
                 timeframe,
                 candles,
+                candles15m: timeframe === '15m' ? candles : candles15m,
+                btcMacro,
+                externalDerivatives,
                 mtfCandles: {
                   tf1h: htf1h,
                   tf4h: htf4h,
@@ -1024,10 +1124,11 @@ class ToobitFuturesService {
       );
 
       // Push high-conviction signals above configured webhook confidence threshold (excluding stablecoins & counter-HTF noise)
+      const selfCalibration = this.getCurrentCalibration();
       for (const analysis of finalAnalysisBySymbol.values()) {
         if (isPeggedStablecoin(analysis.baseAsset)) continue;
         if (analysis.quoteVolume24h > 0 && analysis.quoteVolume24h < 400_000) continue;
-        const qual = evaluateAlertQualification(analysis);
+        const qual = evaluateAlertQualification(analysis, { selfCalibration });
         if (qual.qualified) {
           void webhookNotifier.evaluateAndPushSignal(analysis);
         }
@@ -1062,7 +1163,9 @@ class ToobitFuturesService {
   }
 
   private maybeRecordAlert(analysis: AnalysisResult): void {
-    const qualification = evaluateAlertQualification(analysis);
+    const qualification = evaluateAlertQualification(analysis, {
+      selfCalibration: this.getCurrentCalibration(),
+    });
     if (!qualification.qualified) return;
 
     const key = `${analysis.symbol}:${qualification.side}`;
@@ -1114,6 +1217,11 @@ class ToobitFuturesService {
       expectedWindowFa: qualification.expectedMove.expectedWindowFa,
       riskReward1: analysis.tradePlan.riskReward1,
       takerBuyPct: Math.round(analysis.takerBuyRatio * 100),
+      alertStage: qualification.alertStage,
+      ltfTriggerState: analysis.executionTiming?.ltf15mTrigger,
+      oiPriceQuadrant: analysis.derivativesContext?.oiPriceQuadrant,
+      btcRegime: analysis.macroContext?.btcRegime,
+      limitEntryPrice: qualification.limitEntryPrice,
       reasonEn: analysis.summaryEn,
       reasonFa: analysis.summaryFa,
     };

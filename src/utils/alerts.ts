@@ -1,7 +1,9 @@
 import type {
   AlertEvent,
   AlertQualityGrade,
+  AlertStage,
   AnalysisResult,
+  SelfCalibrationSummary,
   Timeframe,
 } from '../types/futures';
 
@@ -338,8 +340,16 @@ export interface AlertQualificationResult {
   qualityGrade: AlertQualityGrade;
   qualityScore: number;
   alignedTimeframes: number;
+  alertStage: AlertStage;
+  limitEntryPrice?: number;
   expectedMove: ExpectedPriceMoveEstimate;
   rejectReason?: string;
+}
+
+export interface AlertQualificationOptions {
+  selfCalibration?: SelfCalibrationSummary;
+  requireConfirmedClose?: boolean;
+  requireBtcMacroAlign?: boolean;
 }
 
 /**
@@ -348,11 +358,14 @@ export interface AlertQualificationResult {
  *  1. Pegged stablecoin & illiquid micro-cap filtering
  *  2. Directional TradePlan & asymmetric R:R verification
  *  3. Confidence + Probability Edge spread (>= 15 pts over opposing side)
- *  4. MTF 1H/4H/1D trend confluence (blocks counter-HTF alerts)
+ *  4. MTF 1H/4H/1D trend confluence + BTC macro alignment gate
  *  5. Taker Buy/Sell orderflow & RVOL confirmation
- *  6. Anti-chase / exhaustion guard
+ *  6. 2-Stage Trigger vs Watch/Limit classification + Self-Calibrated grading
  */
-export function evaluateAlertQualification(analysis: AnalysisResult): AlertQualificationResult {
+export function evaluateAlertQualification(
+  analysis: AnalysisResult,
+  options: AlertQualificationOptions = {},
+): AlertQualificationResult {
   const expectedMove = estimateExpectedPriceMove(analysis);
   const isDumpSide =
     analysis.phase === 'PRE_DUMP' ||
@@ -364,6 +377,15 @@ export function evaluateAlertQualification(analysis: AnalysisResult): AlertQuali
   const probEdge = sideProb - oppProb;
   const alignedTimeframes = analysis.mtf?.alignedTimeframes ?? 0;
 
+  const execTiming = analysis.executionTiming;
+  const isConfirmedStage =
+    !execTiming ||
+    (execTiming.closedBarConfirmed &&
+      !execTiming.antiWickBlocked &&
+      execTiming.ltf15mTrigger !== 'COUNTER_LTF');
+  const alertStage: AlertStage = isConfirmedStage ? 'CONFIRMED_TRIGGER' : 'WATCH_FORMING';
+  const limitEntryPrice = analysis.tradePlan.optimalEntry > 0 ? analysis.tradePlan.optimalEntry : analysis.lastPrice;
+
   const fail = (rejectReason: string): AlertQualificationResult => ({
     qualified: false,
     side,
@@ -371,6 +393,8 @@ export function evaluateAlertQualification(analysis: AnalysisResult): AlertQuali
     qualityGrade: 'B',
     qualityScore: 0,
     alignedTimeframes,
+    alertStage,
+    limitEntryPrice,
     expectedMove,
     rejectReason,
   });
@@ -398,8 +422,21 @@ export function evaluateAlertQualification(analysis: AnalysisResult): AlertQuali
     return fail('wide_spread');
   }
 
-  // Core probability, confidence, and edge thresholds
-  if (analysis.confidence < 64) {
+  if (options.requireBtcMacroAlign && analysis.macroContext && !analysis.macroContext.btcMacroAligned) {
+    return fail('counter_btc_macro');
+  }
+
+  if (
+    options.requireConfirmedClose &&
+    execTiming &&
+    (!execTiming.closedBarConfirmed || execTiming.antiWickBlocked)
+  ) {
+    return fail('unconfirmed_close_or_wick');
+  }
+
+  // Core probability, confidence (dynamically self-calibrated if provided), and edge thresholds
+  const minConfThreshold = options.selfCalibration?.adjustedMinConfidence ?? 64;
+  if (analysis.confidence < minConfThreshold) {
     return fail('low_confidence');
   }
   if (sideProb < 60) {
@@ -466,7 +503,7 @@ export function evaluateAlertQualification(analysis: AnalysisResult): AlertQuali
     }
   }
 
-  // Institutional 5-Pillar Quality Score (0..100)
+  // Institutional 5-Pillar Quality Score (0..100) + Precision Modifiers
   const confPillar = clampVal((analysis.confidence - 55) * 0.75, 0, 28);
   const probPillar = clampVal((sideProb - 50) * 0.5 + Math.min(10, probEdge * 0.25), 0, 28);
   const mtfPillar = alignedTimeframes >= 3 ? 18 : alignedTimeframes === 2 ? 13 : 6;
@@ -479,7 +516,19 @@ export function evaluateAlertQualification(analysis: AnalysisResult): AlertQuali
   );
   const rrPillar = clampVal((analysis.tradePlan.riskReward2 - 1.5) * 4, 0, 10);
 
-  const qualityScore = Math.round(clampVal(confPillar + probPillar + mtfPillar + flowPillar + rrPillar, 50, 99));
+  let rawQuality = confPillar + probPillar + mtfPillar + flowPillar + rrPillar;
+  if (execTiming?.ltf15mTrigger === 'CONFIRMED_TRIGGER' && execTiming.closedBarConfirmed) {
+    rawQuality += 3;
+  }
+  if (analysis.orderBook?.spoofWarning) {
+    rawQuality -= 7;
+  }
+
+  const prelimScore = Math.round(clampVal(rawQuality, 50, 99));
+  const prelimGrade: AlertQualityGrade = prelimScore >= 84 ? 'A+' : prelimScore >= 72 ? 'A' : 'B';
+  const gradePenalty = options.selfCalibration?.gradePenalties[prelimGrade] ?? 0;
+
+  const qualityScore = Math.round(clampVal(prelimScore - gradePenalty, 50, 99));
   const qualityGrade: AlertQualityGrade = qualityScore >= 84 ? 'A+' : qualityScore >= 72 ? 'A' : 'B';
 
   return {
@@ -489,6 +538,8 @@ export function evaluateAlertQualification(analysis: AnalysisResult): AlertQuali
     qualityGrade,
     qualityScore,
     alignedTimeframes,
+    alertStage,
+    limitEntryPrice,
     expectedMove,
   };
 }

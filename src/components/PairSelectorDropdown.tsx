@@ -177,10 +177,10 @@ export const PairSelectorDropdown: React.FC<PairSelectorDropdownProps> = ({
         aria-haspopup="listbox"
         data-testid="pair-selector-trigger"
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`group flex items-center justify-between gap-2.5 rounded-xl border transition-all ${
+        className={`group flex items-center justify-between gap-2.5 rounded-xl border transition-colors ${
           isOpen
-            ? 'border-sky-500 ring-2 ring-sky-500/20 bg-white dark:bg-[#0C121E]'
-            : 'border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0C121E]/95 hover:border-sky-500/60'
+            ? 'border-sky-500 ring-2 ring-sky-500/20 bg-white dark:bg-[#10151E]'
+            : 'border-slate-200 dark:border-[#1D2532] bg-white dark:bg-[#10151E] hover:border-sky-500/60'
         } ${compact ? 'w-full px-3 py-1.5 min-h-[38px]' : 'px-3.5 py-2 min-h-[42px] min-w-[215px] sm:min-w-[260px]'} ${
           fullWidth ? 'w-full' : ''
         }`}
@@ -234,10 +234,10 @@ export const PairSelectorDropdown: React.FC<PairSelectorDropdownProps> = ({
             data-testid="pair-selector-panel"
             className={`fixed inset-x-3 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-50 sm:absolute sm:inset-x-auto sm:top-full sm:mt-2 sm:w-[410px] ${
               align === 'start' ? 'sm:start-0' : 'sm:end-0'
-            } rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#0A101B] shadow-2xl overflow-hidden flex flex-col`}
+            } rounded-xl border border-slate-200 dark:border-[#1D2532] bg-white dark:bg-[#10151E] shadow-xl overflow-hidden flex flex-col`}
           >
             {/* Header: Search + Close */}
-            <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/80 dark:bg-[#0D1422]">
+            <div className="p-3 border-b border-slate-200 dark:border-[#1D2532] space-y-2.5 bg-slate-50 dark:bg-[#0C1017]">
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
@@ -248,7 +248,7 @@ export const PairSelectorDropdown: React.FC<PairSelectorDropdownProps> = ({
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder={t.pairSearchPlaceholder}
                     data-testid="pair-selector-search"
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F17] ps-9 pe-8 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-sky-500"
+                    className="w-full rounded-xl border border-slate-200 dark:border-[#1D2532] bg-white dark:bg-[#10151E] ps-9 pe-8 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-sky-500"
                   />
                   {query && (
                     <button
@@ -301,8 +301,8 @@ export const PairSelectorDropdown: React.FC<PairSelectorDropdownProps> = ({
                         onClick={() => handleSortClick(opt.id)}
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-white dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-sky-500/50'
+                            ? 'bg-blue-600 text-white shadow-sm'
+                            : 'tp-well text-slate-600 dark:text-slate-300 hover:border-blue-500/50'
                         }`}
                       >
                         <span>{opt.label}</span>

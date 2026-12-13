@@ -1,8 +1,12 @@
 import type {
+  AdaptiveMarketRegime,
   AnalysisResult,
   BacktestSummary,
   Candle,
+  CrossExchangeDerivativesContext,
   DetectedPattern,
+  ExecutionTimingContext,
+  MacroRegimeContext,
   MarketPhase,
   MtfSummary,
   MtfTimeframeSnapshot,
@@ -40,12 +44,22 @@ import {
   detectPivotLevels,
 } from './indicators';
 import { analyzeSmcAndChartPatterns } from './patterns';
+import {
+  buildCrossExchangeContext,
+  detectAdaptiveRegime,
+  evaluateAltVsBtcContext,
+  evaluateExecutionTiming,
+  type BtcMacroSnapshot,
+} from './institutionalQuant';
 
 export interface AnalyzeInput {
   symbol: string;
   baseAsset: string;
   timeframe: Timeframe;
   candles: Candle[];
+  candles15m?: Candle[];
+  btcMacro?: BtcMacroSnapshot | null;
+  externalDerivatives?: Partial<CrossExchangeDerivativesContext> | null;
   mtfCandles?: {
     tf1h?: Candle[];
     tf4h?: Candle[];
@@ -338,9 +352,22 @@ export function buildTradePlan(params: {
 
 export function runQuickBacktest(candles: Candle[]): BacktestSummary {
   if (candles.length < 70) {
-    return { tradesCount: 0, winRatePct: 0, avgRr: 0, netReturnPct: 0, trades: [] };
+    return {
+      tradesCount: 0,
+      winRatePct: 0,
+      avgRr: 0,
+      netReturnPct: 0,
+      profitFactor: 0,
+      expectancyR: 0,
+      maxDrawdownPct: 0,
+      outOfSampleWinRatePct: 0,
+      outOfSampleTradesCount: 0,
+      feesAndSlippagePct: 0.15,
+      trades: [],
+    };
   }
 
+  const ROUND_TRIP_COST_PCT = 0.15; // 0.10% taker round-trip + 0.05% realistic slippage
   const closes = candles.map((c) => c.close);
   const ema9 = calcEMA(closes, 9);
   const ema21 = calcEMA(closes, 21);
@@ -351,6 +378,11 @@ export function runQuickBacktest(candles: Candle[]): BacktestSummary {
   let losses = 0;
   let netReturnPct = 0;
   let totalRr = 0;
+  let grossProfitPct = 0;
+  let grossLossPct = 0;
+  let equity = 100;
+  let peakEquity = 100;
+  let maxDrawdownPct = 0;
   const trades: NonNullable<BacktestSummary['trades']> = [];
 
   let i = 52;
@@ -434,26 +466,39 @@ export function runQuickBacktest(candles: Candle[]): BacktestSummary {
       }
     }
 
-    let tradePnlPct = 0;
-    let tradeRr = 0;
+    const slPct = Math.max(0.3, (slDist / entry) * 100);
+    const feeR = ROUND_TRIP_COST_PCT / slPct;
+    let rawPnlPct = 0;
+    let rawRr = 0;
     if (outcome === 'WIN') {
-      wins++;
-      tradePnlPct = (tpDist / entry) * 100;
-      tradeRr = 2.2;
+      rawPnlPct = (tpDist / entry) * 100;
+      rawRr = 2.2;
     } else if (outcome === 'LOSS') {
-      losses++;
-      tradePnlPct = -(slDist / entry) * 100;
-      tradeRr = -1.0;
+      rawPnlPct = -(slDist / entry) * 100;
+      rawRr = -1.0;
     } else {
       const pct = side === 'LONG' ? ((exitPrice - entry) / entry) * 100 : ((entry - exitPrice) / entry) * 100;
-      if (pct > 0) wins++;
-      else losses++;
-      tradePnlPct = pct;
-      tradeRr = pct > 0 ? 0.6 : -0.5;
+      rawPnlPct = pct;
+      rawRr = pct / slPct;
+    }
+
+    const tradePnlPct = rawPnlPct - ROUND_TRIP_COST_PCT;
+    const tradeRr = rawRr - feeR;
+    const isWin = tradePnlPct > 0;
+    if (isWin) {
+      wins++;
+      grossProfitPct += tradePnlPct;
+    } else {
+      losses++;
+      grossLossPct += Math.abs(tradePnlPct);
     }
 
     netReturnPct += tradePnlPct;
     totalRr += tradeRr;
+    equity = Math.max(10, equity * (1 + tradePnlPct / 100));
+    peakEquity = Math.max(peakEquity, equity);
+    const dd = peakEquity > 0 ? ((peakEquity - equity) / peakEquity) * 100 : 0;
+    if (dd > maxDrawdownPct) maxDrawdownPct = dd;
 
     trades.push({
       id: `bt-${i}-${side}`,
@@ -464,7 +509,7 @@ export function runQuickBacktest(candles: Candle[]): BacktestSummary {
       exitPrice: roundPrice(exitPrice, entry),
       stopLoss: roundPrice(sl, entry),
       takeProfit: roundPrice(tp, entry),
-      outcome: tradePnlPct > 0 ? 'WIN' : 'LOSS',
+      outcome: isWin ? 'WIN' : 'LOSS',
       rMultiple: Number(tradeRr.toFixed(2)),
       pnlPct: Number(tradePnlPct.toFixed(2)),
     });
@@ -473,11 +518,27 @@ export function runQuickBacktest(candles: Candle[]): BacktestSummary {
   }
 
   const tradesCount = wins + losses;
+  const oosSliceCount = tradesCount >= 5 ? Math.max(2, Math.floor(trades.length * 0.4)) : 0;
+  const oosTrades = oosSliceCount > 0 ? trades.slice(-oosSliceCount) : [];
+  const oosWins = oosTrades.filter((t) => t.outcome === 'WIN').length;
+
   return {
     tradesCount,
     winRatePct: tradesCount > 0 ? Math.round((wins / tradesCount) * 100) : 0,
     avgRr: tradesCount > 0 ? Number((totalRr / tradesCount).toFixed(2)) : 0,
     netReturnPct: Number(netReturnPct.toFixed(2)),
+    profitFactor:
+      grossLossPct > 0
+        ? Number((grossProfitPct / grossLossPct).toFixed(2))
+        : grossProfitPct > 0
+          ? 5.0
+          : 0,
+    expectancyR: tradesCount > 0 ? Number((totalRr / tradesCount).toFixed(2)) : 0,
+    maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
+    outOfSampleWinRatePct:
+      oosTrades.length > 0 ? Math.round((oosWins / oosTrades.length) * 100) : 0,
+    outOfSampleTradesCount: oosTrades.length,
+    feesAndSlippagePct: ROUND_TRIP_COST_PCT,
     trades: trades.slice(-24),
   };
 }
@@ -1045,32 +1106,51 @@ export function analyzeFuturesSymbol(input: AnalyzeInput): AnalysisResult {
   }
   breakoutProxScore = clamp(breakoutProxScore, -100, 100);
 
-  // 10. Derivatives (Funding Squeeze + Perp Index Basis + OI + Price Regime) — Weight 0.06
+  // 10. Derivatives (Funding Squeeze + Perp Index Basis + 4-Quadrant OI×Price + Cross-Exchange) — Weight 0.06
+  const derivativesContext = buildCrossExchangeContext({
+    priceMove3Pct,
+    oiDeltaPct,
+    takerBuyRatio: cvdInfo.takerBuyRatio,
+    external: input.externalDerivatives,
+  });
+
   let derivativesScore = 0;
-  if (fundingRate <= -0.0003) derivativesScore += 52;
-  else if (fundingRate <= -0.0001) derivativesScore += 24;
-  else if (fundingRate >= 0.0005) derivativesScore -= 52;
-  else if (fundingRate >= 0.0002) derivativesScore -= 24;
+  if (fundingRate <= -0.0003) derivativesScore += 48;
+  else if (fundingRate <= -0.0001) derivativesScore += 22;
+  else if (fundingRate >= 0.0005) derivativesScore -= 48;
+  else if (fundingRate >= 0.0002) derivativesScore -= 22;
 
-  if (indexBasisPct <= -0.06) derivativesScore += 22;
-  else if (indexBasisPct >= 0.06) derivativesScore -= 22;
+  if (indexBasisPct <= -0.06) derivativesScore += 20;
+  else if (indexBasisPct >= 0.06) derivativesScore -= 20;
 
-  if (oiDeltaPct > 1.0) {
-    // Rising OI + Rising price/buy flow = fresh long capital; Rising OI + falling price/sell flow = fresh short buildup
-    derivativesScore += cvdInfo.takerBuyRatio >= 0.51 || priceMove3Pct >= 0 ? 32 : -32;
-  } else if (oiDeltaPct < -1.2) {
-    // Falling OI indicates short covering or long liquidation unwinding (lower conviction trend continuation)
-    derivativesScore += priceMove3Pct >= 0 ? -12 : 12;
+  if (derivativesContext.oiPriceQuadrant === 'NEW_LONG_BUILDUP') {
+    derivativesScore += 32;
+  } else if (derivativesContext.oiPriceQuadrant === 'NEW_SHORT_BUILDUP') {
+    derivativesScore -= 32;
+  } else if (derivativesContext.oiPriceQuadrant === 'SHORT_COVERING_SQUEEZE') {
+    derivativesScore -= 10; // Low-conviction short-covering rally
+  } else if (derivativesContext.oiPriceQuadrant === 'LONG_LIQUIDATION_FLUSH') {
+    derivativesScore += 10; // Flush exhaustion stabilizes selloff
+  } else if (oiDeltaPct > 1.0) {
+    derivativesScore += cvdInfo.takerBuyRatio >= 0.51 || priceMove3Pct >= 0 ? 28 : -28;
+  }
+
+  if (typeof derivativesContext.crossExchangeConsensusScore === 'number') {
+    derivativesScore += derivativesContext.crossExchangeConsensusScore * 0.24;
   }
   derivativesScore = clamp(derivativesScore, -100, 100);
 
-  // 11. Orderbook Depth & Liquidity Wicks — Weight 0.04
+  // 11. Orderbook Depth (with Anti-Spoofing Persistence Penalty) & Liquidity Wicks — Weight 0.04
   let microstructureScore = 0;
   if (orderBook) {
     if (orderBook.imbalanceRatio >= 1.35) microstructureScore += 60;
     else if (orderBook.imbalanceRatio >= 1.12) microstructureScore += 30;
     else if (orderBook.imbalanceRatio <= 0.74) microstructureScore -= 60;
     else if (orderBook.imbalanceRatio <= 0.89) microstructureScore -= 30;
+
+    if (orderBook.spoofWarning) {
+      microstructureScore *= 0.45; // Dampen fleeting/spoofed wall imbalance
+    }
   }
   if (wickSignal === 'BULLISH_ABSORPTION') microstructureScore += 40;
   if (wickSignal === 'BEARISH_REJECTION') microstructureScore -= 40;
@@ -1086,6 +1166,15 @@ export function analyzeFuturesSymbol(input: AnalyzeInput): AnalysisResult {
     volExpansionScore = cvdInfo.takerBuyRatio >= 0.52 ? 45 : cvdInfo.takerBuyRatio <= 0.48 ? -45 : 0;
   }
   volExpansionScore = clamp(volExpansionScore, -100, 100);
+
+  // Adaptive Market Regime Dynamic Weighting
+  const adaptiveRegimeInfo = detectAdaptiveRegime({
+    adx14: adxInfo.adx,
+    ttmSqueeze: ttm.isSqueeze,
+    atrExpansionRatio: compression.atrExpansionRatio,
+    bbWidthPercentile: bb.widthPercentile,
+    priceChangePct,
+  });
 
   const factors: SignalFactor[] = [
     {
@@ -1242,6 +1331,17 @@ export function analyzeFuturesSymbol(input: AnalyzeInput): AnalysisResult {
     },
   ];
 
+  const rawWeightSum = factors.reduce(
+    (sum, f) => sum + f.weight * (adaptiveRegimeInfo.weightMultipliers[f.id] ?? 1),
+    0,
+  );
+  if (rawWeightSum > 0) {
+    for (const f of factors) {
+      const scaled = f.weight * (adaptiveRegimeInfo.weightMultipliers[f.id] ?? 1);
+      f.weight = Number((scaled / rawWeightSum).toFixed(4));
+    }
+  }
+
   let netScore = 0;
   for (const f of factors) {
     netScore += f.score * f.weight;
@@ -1330,6 +1430,39 @@ export function analyzeFuturesSymbol(input: AnalyzeInput): AnalysisResult {
     gateReasonFa = `حذف سیگنال ضعیف در بازار رنج (ADX=${adxInfo.adx.toFixed(1)}) بدون فشردگی TTM یا حجم مشکوک`;
   }
 
+  // Evaluate BTC Macro Regime & Relative Strength (Altcoin Macro Gate)
+  let macroContext: MacroRegimeContext | undefined = evaluateAltVsBtcContext({
+    symbol,
+    direction,
+    altCandles: candles,
+    btcMacro: input.btcMacro ?? null,
+  });
+
+  if (macroContext && !macroContext.btcMacroAligned && direction !== 'NEUTRAL') {
+    const strongRsOutlier =
+      direction === 'LONG'
+        ? (macroContext.relStrengthVsBtcPct ?? 0) >= 4.0 && earlyReversalBull
+        : (macroContext.relStrengthVsBtcPct ?? 0) <= -4.0 && earlyReversalBear;
+    if (!strongRsOutlier) {
+      direction = 'NEUTRAL';
+      gateReasonEn = `BTC Macro Gate (${macroContext.btcRegime}, score ${macroContext.btcScore}): suppressed counter-macro trade`;
+      gateReasonFa = `گیت کلان BTC (${macroContext.btcRegime}، امتیاز ${macroContext.btcScore}): جلوگیری از معامله خلاف جهت بیت‌کوین`;
+      macroContext = evaluateAltVsBtcContext({
+        symbol,
+        direction,
+        altCandles: candles,
+        btcMacro: input.btcMacro ?? null,
+      });
+    }
+  }
+
+  // Evaluate Bar-Close Lock + Anti-Wick Rejection + 15m LTF Trigger + Sweep-Reclaim Quality
+  const executionTiming: ExecutionTimingContext = evaluateExecutionTiming({
+    candles,
+    candles15m: input.candles15m,
+    direction,
+  });
+
   const directionalStrength = Math.abs(netScore);
   const confluenceAlignment = factors.filter(
     (f) =>
@@ -1344,10 +1477,29 @@ export function analyzeFuturesSymbol(input: AnalyzeInput): AnalysisResult {
         ? Math.min(10, mtf.alignedTimeframes * 3)
         : 0;
 
+  const executionMod =
+    direction === 'NEUTRAL'
+      ? 0
+      : (executionTiming.closedBarConfirmed ? 3 : -3) +
+        (executionTiming.antiWickBlocked ? -6 : 0) +
+        (executionTiming.ltf15mTrigger === 'CONFIRMED_TRIGGER'
+          ? 4
+          : executionTiming.ltf15mTrigger === 'COUNTER_LTF'
+            ? -5
+            : 0) +
+        (executionTiming.sweepQualityScore >= 60 ? 3 : 0) +
+        (orderBook?.spoofWarning ? -5 : 0);
+
   const rawConfidence =
     direction === 'NEUTRAL'
       ? Math.max(12, Math.round(directionalStrength * 1.15))
-      : Math.round(clamp(42 + directionalStrength * 0.56 + confluenceAlignment * 2.2 + mtfBonus, 30, 98));
+      : Math.round(
+          clamp(
+            42 + directionalStrength * 0.56 + confluenceAlignment * 2.2 + mtfBonus + executionMod,
+            30,
+            98,
+          ),
+        );
 
   // --- Sharp Move (>=20% Daily) Pre-Pump / Pre-Dump Probability Calibration ---
   const compressionPts =
@@ -1594,6 +1746,25 @@ export function analyzeFuturesSymbol(input: AnalyzeInput): AnalysisResult {
 
   const backtest = runQuickBacktest(candles);
 
+  // Calibrated Win Probability anchored to walk-forward out-of-sample expectancy & execution timing
+  const btAnchor =
+    backtest.outOfSampleTradesCount && backtest.outOfSampleTradesCount >= 2
+      ? backtest.outOfSampleWinRatePct ?? backtest.winRatePct
+      : backtest.tradesCount >= 5
+        ? backtest.winRatePct
+        : rawConfidence * 0.88;
+  const calibratedWinProb = Math.round(
+    clamp(
+      rawConfidence * 0.62 +
+        btAnchor * 0.28 +
+        (executionTiming.closedBarConfirmed ? 4 : -4) +
+        (executionTiming.ltf15mTrigger === 'CONFIRMED_TRIGGER' ? 4 : 0) +
+        (orderBook?.spoofWarning ? -6 : 0),
+      15,
+      96,
+    ),
+  );
+
   return {
     symbol,
     baseAsset,
@@ -1608,6 +1779,7 @@ export function analyzeFuturesSymbol(input: AnalyzeInput): AnalysisResult {
     direction,
     phase,
     confidence: rawConfidence,
+    calibratedWinProb,
     pumpProbability,
     dumpProbability,
     sharpMoveScore,
@@ -1618,6 +1790,10 @@ export function analyzeFuturesSymbol(input: AnalyzeInput): AnalysisResult {
     takerBuyRatio: Number(cvdInfo.takerBuyRatio.toFixed(3)),
     cvdTrend,
     isSqueeze,
+    adaptiveRegime: adaptiveRegimeInfo.regime,
+    macroContext,
+    executionTiming,
+    derivativesContext,
     indicators: {
       rsi14: Number(rsi14.toFixed(2)),
       stochK: Number(stoch.k.toFixed(1)),

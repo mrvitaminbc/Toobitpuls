@@ -5,11 +5,11 @@ import {
   Award,
   Bell,
   BellRing,
-  BookOpenCheck,
   Check,
   CheckCircle2,
   Copy,
   Download,
+  History,
   Plus,
   Send,
   Sliders,
@@ -20,11 +20,17 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { getDirectionLabel, getPhaseLabel, translations } from '../i18n/translations';
+import {
+  getDirectionLabel,
+  getOiQuadrantLabel,
+  getPhaseLabel,
+  translations,
+} from '../i18n/translations';
 import type {
   AlertAccuracySummary,
   AlertEvent,
   AlertOutcomeRecord,
+  AlertStage,
   Language,
   MarketTicker,
   ScannerSettings,
@@ -117,6 +123,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   const [ruleCooldown, setRuleCooldown] = useState('15');
   const [backupFeedback, setBackupFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [termuxCopied, setTermuxCopied] = useState(false);
+  const [stageFilter, setStageFilter] = useState<'ALL' | AlertStage>('ALL');
 
   const outcomeMap = useMemo(() => {
     const m = new Map<string, AlertOutcomeRecord>();
@@ -124,7 +131,15 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
     return m;
   }, [outcomes]);
 
-  const { pumpAlerts, dumpAlerts } = useMemo(() => splitAndSortAlerts(alerts, 50), [alerts]);
+  const stageFilteredAlerts = useMemo(() => {
+    if (stageFilter === 'ALL') return alerts;
+    return alerts.filter((a) => (a.alertStage ?? 'CONFIRMED_TRIGGER') === stageFilter);
+  }, [alerts, stageFilter]);
+
+  const { pumpAlerts, dumpAlerts } = useMemo(
+    () => splitAndSortAlerts(stageFilteredAlerts, 50),
+    [stageFilteredAlerts],
+  );
   const totalFilteredAlerts = pumpAlerts.length + dumpAlerts.length;
 
   useEffect(() => {
@@ -228,10 +243,10 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
 
     const gradeClass =
       al.qualityGrade === 'A+'
-        ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/35 bg-emerald-500/10'
+        ? 'text-emerald-600 dark:text-emerald-400'
         : al.qualityGrade === 'A'
-          ? 'text-sky-600 dark:text-sky-400 border-sky-500/35 bg-sky-500/10'
-          : 'text-amber-600 dark:text-amber-400 border-amber-500/35 bg-amber-500/10';
+          ? 'text-sky-600 dark:text-sky-400'
+          : 'text-amber-600 dark:text-amber-400';
 
     return (
       <div
@@ -252,9 +267,18 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
             {al.qualityGrade && (
               <span
                 dir="ltr"
-                className={`px-1.5 py-0.5 rounded border text-[10px] font-mono-num font-bold ${gradeClass}`}
+                className={`text-xs font-mono-num font-extrabold ${gradeClass}`}
               >
                 {al.qualityGrade}
+              </span>
+            )}
+            {al.alertStage && (
+              <span
+                className={`text-[11px] font-bold ${
+                  al.alertStage === 'CONFIRMED_TRIGGER' ? 'text-emerald-500' : 'text-amber-500'
+                }`}
+              >
+                {al.alertStage === 'CONFIRMED_TRIGGER' ? t.alertsStageConfirmed : t.alertsStageWatch}
               </span>
             )}
             <span className={`font-semibold ${isPump ? 'text-emerald-500' : 'text-rose-500'}`}>
@@ -308,6 +332,17 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
               <span className="inline-flex items-center gap-1 font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
                 <span>{t.takerBuy}</span>
                 <span dir="ltr">{al.takerBuyPct}%</span>
+              </span>
+            )}
+            {al.alertStage === 'WATCH_FORMING' && typeof al.limitEntryPrice === 'number' && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                <span>{t.alertsLimitEntry}:</span>
+                <span dir="ltr" className="font-mono-num">${formatPrice(al.limitEntryPrice)}</span>
+              </span>
+            )}
+            {al.oiPriceQuadrant && al.oiPriceQuadrant !== 'NEUTRAL' && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {getOiQuadrantLabel(al.oiPriceQuadrant, lang)}
               </span>
             )}
           </div>
@@ -364,7 +399,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
             <button
               type="button"
               onClick={() => onSelectSymbol(al.symbol)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold hover:bg-sky-500 min-h-[36px] whitespace-nowrap"
+              className="tp-btn-primary inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold min-h-[36px] whitespace-nowrap"
             >
               <Zap className="w-3 h-3" />
               <span>{t.analyzeBtn}</span>
@@ -377,10 +412,10 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
               className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap min-h-[36px] ${
                 isLogged
                   ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/70 text-slate-800 dark:text-slate-200 hover:border-sky-500/60 hover:text-sky-500'
+                  : 'tp-well text-slate-800 dark:text-slate-200 hover:border-blue-500/60 hover:text-blue-500'
               }`}
             >
-              <BookOpenCheck className="w-3.5 h-3.5" />
+              <History className="w-3.5 h-3.5" />
               <span>{isLogged ? t.loggedDone : t.logToJournal}</span>
             </button>
           </div>
@@ -417,23 +452,28 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   <Award className="w-4 h-4 text-sky-500 shrink-0" />
                   <h2>{t.alertsAccuracyTitle}</h2>
                 </div>
-                <div className="flex items-center gap-3 text-xs font-mono-num" dir="ltr">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                   <span className="font-bold text-emerald-500">
-                    {t.alertsAccuracyWinRate}: {accuracy.overallWinRatePct}%
+                    {t.alertsAccuracyWinRate}:{' '}
+                    <span dir="ltr" className="font-mono-num">{accuracy.overallWinRatePct}%</span>
                   </span>
                   <span className="text-slate-500">
-                    {t.alertsAccuracyTracked}: {accuracy.totalTracked} ({accuracy.resolvedCount} {t.alertsAccuracyResolved})
+                    {t.alertsAccuracyTracked}:{' '}
+                    <span dir="ltr" className="font-mono-num">
+                      {accuracy.totalTracked} ({accuracy.resolvedCount})
+                    </span>{' '}
+                    {t.alertsAccuracyResolved}
                   </span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 text-xs font-mono-num">
+              <div className="grid grid-cols-3 gap-2 text-xs font-mono-num">
                 {accuracy.byGrade.map((g) => (
                   <div
                     key={g.grade}
-                    className="rounded-lg border border-slate-200/70 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#080C14]/70 p-2.5 space-y-1"
+                    className="tp-well rounded-lg p-2.5 space-y-1.5 min-w-0"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-1">
                       <span
                         className={`font-bold ${
                           g.grade === 'A+'
@@ -445,17 +485,61 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                       >
                         {g.grade}
                       </span>
-                      <span className="font-bold text-slate-900 dark:text-slate-100" dir="ltr">
+                      <span className="font-bold text-slate-900 dark:text-slate-100 truncate" dir="ltr">
                         {g.winRatePct}% ({g.wins}/{g.resolved || g.total})
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] text-slate-500" dir="ltr">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] text-slate-500" dir="ltr">
                       <span className="text-emerald-500">MFE +{g.avgMfePct}%</span>
                       <span className="text-rose-500">MAE -{g.avgMaePct}%</span>
                     </div>
                   </div>
                 ))}
               </div>
+
+              {accuracy.calibration && (
+                <div
+                  data-testid="alerts-calibration-panel"
+                  className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800/80 space-y-1.5 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                      {t.alertsCalibrationTitle}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>
+                        {t.alertsExpRLabel}:{' '}
+                        <strong
+                          dir="ltr"
+                          className={`font-mono-num ${
+                            accuracy.calibration.observedExpectancyR >= 0 ? 'text-emerald-500' : 'text-rose-500'
+                          }`}
+                        >
+                          {accuracy.calibration.observedExpectancyR >= 0 ? '+' : ''}
+                          {accuracy.calibration.observedExpectancyR}R
+                        </strong>
+                      </span>
+                      <span>
+                        {t.alertsMinConfCalLabel}:{' '}
+                        <strong dir="ltr" className="font-mono-num text-sky-500">
+                          {accuracy.calibration.adjustedMinConfidence}%
+                        </strong>
+                      </span>
+                      {accuracy.calibration.activePenaltyGrades.length > 0 && (
+                        <span>
+                          {t.alertsPenaltyGradesLabel}:{' '}
+                          <strong dir="ltr" className="font-mono-num text-amber-500">
+                            {accuracy.calibration.activePenaltyGrades.join(', ')}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {lang === 'fa' ? accuracy.calibration.noteFa : accuracy.calibration.noteEn}
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
@@ -473,16 +557,39 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                 {t.alertsMtfGateHint}
               </p>
             </div>
-            {alerts.length > 0 && (
-              <button
-                type="button"
-                onClick={onClearAlerts}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-rose-500 transition-colors min-h-[36px]"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{t.clearAlerts}</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="tp-well flex items-center gap-1 p-1 rounded-lg">
+                {(['ALL', 'CONFIRMED_TRIGGER', 'WATCH_FORMING'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    data-testid={`alerts-stage-${st}`}
+                    onClick={() => setStageFilter(st)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap min-h-[30px] ${
+                      stageFilter === st
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {st === 'ALL'
+                      ? t.alertsStageAll
+                      : st === 'CONFIRMED_TRIGGER'
+                        ? t.alertsStageConfirmed
+                        : t.alertsStageWatch}
+                  </button>
+                ))}
+              </div>
+              {alerts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearAlerts}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-rose-500 transition-colors min-h-[36px]"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{t.clearAlerts}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Pump Alerts Section */}
@@ -492,7 +599,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
           >
             <div
               aria-hidden="true"
-              className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-emerald-500/80 via-emerald-400/35 to-transparent"
+              className="absolute inset-x-0 top-0 h-[2px] bg-emerald-500"
             />
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-200/80 dark:border-slate-800/80">
               <div className="flex items-center gap-2 text-sm font-bold text-emerald-600 dark:text-emerald-400">
@@ -523,7 +630,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
           >
             <div
               aria-hidden="true"
-              className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-rose-500/80 via-rose-400/35 to-transparent"
+              className="absolute inset-x-0 top-0 h-[2px] bg-rose-500"
             />
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-200/80 dark:border-slate-800/80">
               <div className="flex items-center gap-2 text-sm font-bold text-rose-600 dark:text-rose-400">
@@ -603,7 +710,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                       minConfidence: Number(e.target.value),
                     }))
                   }
-                  className="w-full accent-sky-500"
+                  className="w-full accent-blue-600"
                 />
               </div>
 
@@ -627,10 +734,8 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                     }
                   }}
                   placeholder={t.webhookDiscordPlaceholder}
-                  className={`w-full rounded-lg border bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-left text-xs font-mono-num text-slate-900 dark:text-slate-100 placeholder:text-slate-400 min-h-[40px] ${
-                    fieldErrors.discord
-                      ? 'border-rose-500'
-                      : 'border-slate-200 dark:border-slate-800'
+                  className={`tp-well w-full rounded-lg px-3 py-2 text-left text-xs font-mono-num text-slate-900 dark:text-slate-100 placeholder:text-slate-400 min-h-[40px] ${
+                    fieldErrors.discord ? 'border-rose-500' : ''
                   }`}
                 />
                 {fieldErrors.discord && (
@@ -658,10 +763,8 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                     }
                   }}
                   placeholder={t.webhookTelegramPlaceholder}
-                  className={`w-full rounded-lg border bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-left text-xs font-mono-num text-slate-900 dark:text-slate-100 placeholder:text-slate-400 min-h-[40px] ${
-                    fieldErrors.telegram
-                      ? 'border-rose-500'
-                      : 'border-slate-200 dark:border-slate-800'
+                  className={`tp-well w-full rounded-lg px-3 py-2 text-left text-xs font-mono-num text-slate-900 dark:text-slate-100 placeholder:text-slate-400 min-h-[40px] ${
+                    fieldErrors.telegram ? 'border-rose-500' : ''
                   }`}
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -678,7 +781,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   data-testid="webhook-save-btn"
                   disabled={savingWebhook}
                   onClick={() => void handleSaveWebhooks()}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-60 transition-colors min-h-[40px]"
+                  className="tp-btn-primary flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-60 transition-colors min-h-[40px]"
                 >
                   <span>{savingWebhook ? t.webhookSaving : t.webhookSave}</span>
                 </button>
@@ -687,9 +790,9 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   data-testid="webhook-test-btn"
                   disabled={testingWebhook}
                   onClick={() => void handleTestWebhook()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors min-h-[40px]"
+                  className="tp-well inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-blue-500/60 disabled:opacity-60 transition-colors min-h-[40px]"
                 >
-                  <Send className="w-3.5 h-3.5 text-sky-500" />
+                  <Send className="w-3.5 h-3.5 text-blue-500" />
                   <span>{testingWebhook ? t.webhookTesting : t.webhookTest}</span>
                 </button>
               </div>
@@ -728,11 +831,11 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                             {log.symbol} · {log.confidence}%
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0 font-mono-num">
+                        <div className="flex items-center gap-2 shrink-0">
                           <span className={log.ok ? 'text-emerald-500 font-semibold' : 'text-rose-500 font-semibold'}>
                             {log.ok ? t.webhookLogOk : `${t.webhookLogFail}${log.statusCode ? ` (${log.statusCode})` : ''}`}
                           </span>
-                          <span className="text-slate-400">{formatTime(log.timestamp)}</span>
+                          <span className="font-mono-num text-slate-400">{formatTime(log.timestamp)}</span>
                         </div>
                       </div>
                     ))}
@@ -758,7 +861,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   dir="ltr"
                   value={settings.timeframe}
                   onChange={(e) => onUpdateSettings({ ...settings, timeframe: e.target.value as Timeframe })}
-                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-left text-slate-900 dark:text-slate-100 min-h-[40px]"
+                  className="tp-well w-full rounded-lg px-3 py-2 text-left text-slate-900 dark:text-slate-100 min-h-[40px]"
                 >
                   <option value="1h">1h (Intraday MTF Entry)</option>
                   <option value="4h">4h (Swing Structure & SMC)</option>
@@ -774,7 +877,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   id="setting-vol"
                   value={settings.minVolume24h}
                   onChange={(e) => onUpdateSettings({ ...settings, minVolume24h: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-start text-slate-900 dark:text-slate-100 font-mono-num min-h-[40px]"
+                  className="tp-well w-full rounded-lg px-3 py-2 text-start text-slate-900 dark:text-slate-100 font-mono-num min-h-[40px]"
                 >
                   <option value={0}>{t.allFuturesVol}</option>
                   <option value={100_000}>$100,000+</option>
@@ -787,7 +890,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
               <div>
                 <div className="flex justify-between font-medium text-slate-700 dark:text-slate-300 mb-1">
                   <label htmlFor="setting-conf">{t.settingMinConf}</label>
-                  <span dir="ltr" className="font-mono-num text-sky-500 font-bold">{settings.minConfidence}%</span>
+                  <span dir="ltr" className="font-mono-num text-blue-500 font-bold">{settings.minConfidence}%</span>
                 </div>
                 <input
                   id="setting-conf"
@@ -797,7 +900,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   step={5}
                   value={settings.minConfidence}
                   onChange={(e) => onUpdateSettings({ ...settings, minConfidence: Number(e.target.value) })}
-                  className="w-full accent-sky-500"
+                  className="w-full accent-blue-600"
                 />
               </div>
 
@@ -810,7 +913,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   dir="ltr"
                   value={settings.refreshSeconds}
                   onChange={(e) => onUpdateSettings({ ...settings, refreshSeconds: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-left text-slate-900 dark:text-slate-100 font-mono-num min-h-[40px]"
+                  className="tp-well w-full rounded-lg px-3 py-2 text-left text-slate-900 dark:text-slate-100 font-mono-num min-h-[40px]"
                 >
                   <option value={10}>10s</option>
                   <option value={20}>20s</option>
@@ -885,6 +988,48 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                 </button>
               </div>
 
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800/80 gap-2">
+                <span className="font-medium text-slate-700 dark:text-slate-300">{t.settingConfirmClose}</span>
+                <button
+                  type="button"
+                  data-testid="settings-confirm-close-toggle"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      requireConfirmedClose: !settings.requireConfirmedClose,
+                    })
+                  }
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap min-h-[38px] ${
+                    settings.requireConfirmedClose
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {settings.requireConfirmedClose ? t.toggleOn : t.toggleOff}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800/80 gap-2">
+                <span className="font-medium text-slate-700 dark:text-slate-300">{t.settingBtcMacroAlign}</span>
+                <button
+                  type="button"
+                  data-testid="settings-btc-macro-toggle"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      requireBtcMacroAlign: !settings.requireBtcMacroAlign,
+                    })
+                  }
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap min-h-[38px] ${
+                    settings.requireBtcMacroAlign
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {settings.requireBtcMacroAlign ? t.toggleOn : t.toggleOff}
+                </button>
+              </div>
+
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800/80">
                 <span className="font-medium text-slate-700 dark:text-slate-300">{t.settingBrowserNotif}</span>
                 {notifStatus === 'granted' ? (
@@ -893,7 +1038,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void requestPushPermission()}
-                    className="px-3 py-1.5 rounded-lg bg-sky-600 text-white font-semibold hover:bg-sky-500 transition-colors min-h-[38px]"
+                    className="tp-btn-primary px-3 py-1.5 rounded-lg font-semibold transition-colors min-h-[38px]"
                   >
                     {t.enableNotif}
                   </button>
@@ -913,14 +1058,14 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                         type="button"
                         data-testid="workspace-export-btn"
                         onClick={onExportBackup}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-sky-500 transition-colors min-h-[38px]"
+                        className="tp-well inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-blue-500 transition-colors min-h-[38px]"
                       >
-                        <Download className="w-3.5 h-3.5 text-sky-500" />
+                        <Download className="w-3.5 h-3.5 text-blue-500" />
                         <span>{t.backupExport}</span>
                       </button>
                     )}
                     {onImportBackup && (
-                      <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-emerald-500 transition-colors cursor-pointer min-h-[38px]">
+                      <label className="tp-well inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-emerald-500 transition-colors cursor-pointer min-h-[38px]">
                         <Upload className="w-3.5 h-3.5 text-emerald-500" />
                         <span>{t.backupImport}</span>
                         <input
@@ -966,8 +1111,8 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-3 py-2">
-                  <code dir="ltr" className="text-[11px] font-mono-num text-sky-600 dark:text-sky-400 truncate">
+                <div className="tp-well flex items-center justify-between gap-2 rounded-lg px-3 py-2">
+                  <code dir="ltr" className="text-[11px] font-mono-num text-blue-600 dark:text-blue-400 truncate">
                     bash android-termux.sh
                   </code>
                   <button
@@ -1062,12 +1207,12 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                     value={ruleName}
                     onChange={(e) => setRuleName(e.target.value)}
                     placeholder={t.customRuleNamePlaceholder}
-                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-slate-900 dark:text-slate-100 min-h-[38px]"
+                    className="tp-well rounded-lg px-3 py-2 text-slate-900 dark:text-slate-100 min-h-[38px]"
                   />
                   <select
                     value={ruleSymbol}
                     onChange={(e) => setRuleSymbol(e.target.value)}
-                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-3 py-2 text-slate-900 dark:text-slate-100 min-h-[38px]"
+                    className="tp-well rounded-lg px-3 py-2 text-slate-900 dark:text-slate-100 min-h-[38px]"
                   >
                     <option value="*">{t.customRuleAllPairs}</option>
                     {watchlist.map((sym) => (
@@ -1090,7 +1235,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   <select
                     value={ruleMetric1}
                     onChange={(e) => setRuleMetric1(e.target.value as WatchlistConditionMetric)}
-                    className="col-span-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2.5 py-2 text-slate-900 dark:text-slate-100 min-h-[38px]"
+                    className="tp-well col-span-2 rounded-lg px-2.5 py-2 text-slate-900 dark:text-slate-100 min-h-[38px]"
                   >
                     <option value="MTF_ALIGNED">MTF Aligned ≥ (/3)</option>
                     <option value="TTM_SQUEEZE_BARS">TTM Squeeze ≥ (bars)</option>
@@ -1106,7 +1251,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                     step="any"
                     value={ruleThresh1}
                     onChange={(e) => setRuleThresh1(e.target.value)}
-                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2.5 py-2 font-mono-num text-slate-900 dark:text-slate-100 min-h-[38px]"
+                    className="tp-well rounded-lg px-2.5 py-2 font-mono-num text-slate-900 dark:text-slate-100 min-h-[38px]"
                   />
                 </div>
 
@@ -1114,7 +1259,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   <select
                     value={ruleMetric2}
                     onChange={(e) => setRuleMetric2(e.target.value as WatchlistConditionMetric | 'NONE')}
-                    className="col-span-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2.5 py-2 text-slate-900 dark:text-slate-100 min-h-[38px]"
+                    className="tp-well col-span-2 rounded-lg px-2.5 py-2 text-slate-900 dark:text-slate-100 min-h-[38px]"
                   >
                     <option value="NONE">— No 2nd Condition —</option>
                     <option value="TTM_SQUEEZE_BARS">TTM Squeeze ≥ (bars)</option>
@@ -1132,7 +1277,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                     disabled={ruleMetric2 === 'NONE'}
                     value={ruleThresh2}
                     onChange={(e) => setRuleThresh2(e.target.value)}
-                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2.5 py-2 font-mono-num text-slate-900 dark:text-slate-100 disabled:opacity-50 min-h-[38px]"
+                    className="tp-well rounded-lg px-2.5 py-2 font-mono-num text-slate-900 dark:text-slate-100 disabled:opacity-50 min-h-[38px]"
                   />
                 </div>
 
@@ -1141,7 +1286,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                     <select
                       value={ruleMatchMode}
                       onChange={(e) => setRuleMatchMode(e.target.value as 'ALL' | 'ANY')}
-                      className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2.5 py-1.5 text-slate-900 dark:text-slate-100 min-h-[36px]"
+                      className="tp-well rounded-lg px-2.5 py-1.5 text-slate-900 dark:text-slate-100 min-h-[36px]"
                     >
                       <option value="ALL">{t.customRuleMatchAll}</option>
                       <option value="ANY">{t.customRuleMatchAny}</option>
@@ -1154,7 +1299,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                         max={240}
                         value={ruleCooldown}
                         onChange={(e) => setRuleCooldown(e.target.value)}
-                        className="w-14 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] px-2 py-1 font-mono-num text-slate-900 dark:text-slate-100"
+                        className="tp-well w-14 rounded px-2 py-1 font-mono-num text-slate-900 dark:text-slate-100"
                       />
                     </label>
                   </div>
@@ -1162,7 +1307,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                   <button
                     type="submit"
                     data-testid="custom-rule-submit"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 transition-colors min-h-[36px]"
+                    className="tp-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors min-h-[36px]"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{t.customRuleAdd}</span>
@@ -1185,8 +1330,8 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                             {rule.symbol}
                           </span>
                         </div>
-                        <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-                          {rule.matchMode} · {rule.conditions.map((c) => formatRuleConditionLabel(c, lang)).join(' + ')}
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-mono-num">{rule.matchMode}</span> · {rule.conditions.map((c) => formatRuleConditionLabel(c, lang)).join(' + ')}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">

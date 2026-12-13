@@ -89,7 +89,7 @@ export const SocialSentimentCard: React.FC<SocialSentimentCardProps> = ({
             type="button"
             onClick={() => void loadSentiment(true)}
             aria-label="Refresh social sentiment"
-            className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080C14] text-slate-500 hover:text-sky-500 transition-colors"
+            className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-[#1D2532] bg-slate-50 dark:bg-[#0C1017] text-slate-500 hover:text-sky-500 transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -133,12 +133,12 @@ export const SocialSentimentCard: React.FC<SocialSentimentCardProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between text-[11px] font-mono-num">
+            <div className="flex items-center justify-between text-[11px]">
               <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                {data.bullishPct}% {t.sentimentBullish}
+                <span className="font-mono-num">{data.bullishPct}%</span> {t.sentimentBullish}
               </span>
               <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                {data.bearishPct}% {t.sentimentBearish}
+                <span className="font-mono-num">{data.bearishPct}%</span> {t.sentimentBearish}
               </span>
             </div>
           </div>
@@ -195,7 +195,7 @@ export const SocialSentimentCard: React.FC<SocialSentimentCardProps> = ({
                       </p>
                       <ExternalLink className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
                     </div>
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono-num">
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
                       <span className="text-slate-400">
                         {item.source}
                         {item.matchedCoin ? ` · ${t.sentimentCoinTag}` : ''}

@@ -518,3 +518,31 @@ test('Coiled early pre-pump setup triggers 12-factor PRE_PUMP, while quiet mega-
   assert.notEqual(chased.phase, 'PRE_PUMP');
 });
 
+test('Analyzer computes walk-forward out-of-sample backtest metrics, adaptive regime, and calibrated win probability', () => {
+  const tf1h = generateBullishPrePumpCandles(110, 3_600_000);
+  const tf4h = generateSteadyTrendCandles('UP', 90, 14_400_000);
+  const tf1d = generateSteadyTrendCandles('UP', 90, 86_400_000);
+  const c15m = generateBullishPrePumpCandles(50, 900_000);
+
+  const result = analyzeFuturesSymbol({
+    symbol: 'SOL-SWAP-USDT',
+    baseAsset: 'SOL',
+    timeframe: '1h',
+    candles: tf1h,
+    candles15m: c15m,
+    mtfCandles: { tf1h, tf4h, tf1d },
+    fundingRate: -0.0003,
+    oiDeltaPct: 3.1,
+  });
+
+  assert.ok(result.adaptiveRegime);
+  assert.equal(typeof result.calibratedWinProb, 'number');
+  assert.ok(result.executionTiming);
+  assert.ok(result.derivativesContext);
+  assert.equal(result.backtest.feesAndSlippagePct, 0.15);
+  assert.equal(typeof result.backtest.profitFactor, 'number');
+  assert.equal(typeof result.backtest.expectancyR, 'number');
+  assert.equal(typeof result.backtest.maxDrawdownPct, 'number');
+});
+
+

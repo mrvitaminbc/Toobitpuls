@@ -422,16 +422,16 @@ export const FuturesChart: React.FC<FuturesChartProps> = ({
       data-testid="pro-chart-container"
       className={
         isExpanded
-          ? 'fixed inset-x-3 top-[calc(0.75rem+env(safe-area-inset-top,0px))] bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] z-50 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#090D16] p-4 shadow-2xl flex flex-col justify-between overflow-y-auto'
+          ? 'fixed inset-x-3 top-[calc(0.75rem+env(safe-area-inset-top,0px))] bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] z-50 rounded-2xl border border-slate-300 dark:border-[#1D2532] bg-white dark:bg-[#10151E] p-4 shadow-xl flex flex-col justify-between overflow-y-auto'
           : 'tp-panel rounded-xl p-4'
       }
     >
       {/* Top Exchange Chart Toolbar: Timeframes + Chart Styles + Zoom + Fullscreen */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800/80">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-[#1D2532]">
         {/* 9 Exchange Timeframes (1m -> 1M) */}
         <div
           data-testid="chart-timeframe-bar"
-          className="flex items-center flex-wrap gap-0.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#070B13] p-0.5"
+          className="tp-well flex items-center flex-wrap gap-0.5 rounded-lg p-0.5"
           dir="ltr"
         >
           {CHART_TIMEFRAMES.map((tf) => {
@@ -444,8 +444,8 @@ export const FuturesChart: React.FC<FuturesChartProps> = ({
                 onClick={() => onChangeTimeframe?.(tf)}
                 className={`px-2 py-1 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-sky-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/70 dark:hover:bg-slate-800/80'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/70 dark:hover:bg-[#151C28]'
                 }`}
               >
                 {tf}
@@ -459,7 +459,7 @@ export const FuturesChart: React.FC<FuturesChartProps> = ({
 
         {/* Chart Type + Zoom + Expand */}
         <div className="flex flex-wrap items-center gap-1.5" dir="ltr">
-          <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#070B13] p-0.5">
+          <div className="flex items-center rounded-lg border border-slate-200 dark:border-[#1D2532] bg-slate-100 dark:bg-[#0C1017] p-0.5">
             {(
               [
                 { id: 'candles', label: t.chartStyleCandles },
@@ -475,7 +475,7 @@ export const FuturesChart: React.FC<FuturesChartProps> = ({
                 onClick={() => setChartStyle(st.id)}
                 className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
                   chartStyle === st.id
-                    ? 'bg-slate-900 dark:bg-slate-700 text-white shadow-xs'
+                    ? 'bg-slate-900 dark:bg-[#1D2532] text-white'
                     : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
@@ -488,7 +488,7 @@ export const FuturesChart: React.FC<FuturesChartProps> = ({
             type="button"
             onClick={() => handleZoom(-20)}
             aria-label="Zoom in"
-            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070B13] text-slate-600 dark:text-slate-300 hover:border-sky-500 transition-colors"
+            className="p-1.5 rounded-lg border border-slate-200 dark:border-[#1D2532] bg-slate-50 dark:bg-[#0C1017] text-slate-600 dark:text-slate-300 hover:border-sky-500 transition-colors"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -891,7 +891,7 @@ export const FuturesChart: React.FC<FuturesChartProps> = ({
                         : `${ex},${ey + 5} ${ex - 4},${ey - 3} ${ex + 4},${ey - 3}`
                     }
                     fill={tr.direction === 'LONG' ? '#0EA5E9' : '#F59E0B'}
-                    stroke="#090D16"
+                    stroke="#090C10"
                     strokeWidth="0.8"
                   />
                 )}
@@ -901,7 +901,7 @@ export const FuturesChart: React.FC<FuturesChartProps> = ({
                     cy={xy}
                     r="3.5"
                     fill={winColor}
-                    stroke="#090D16"
+                    stroke="#090C10"
                     strokeWidth="0.9"
                   />
                 )}

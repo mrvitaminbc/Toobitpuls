@@ -11,6 +11,8 @@
   html {
     font-family: var(--font-sans-en);
     scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   html[dir="rtl"] {
@@ -20,6 +22,20 @@
   body {
     margin: 0;
     overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
   }
 }
 
@@ -47,60 +63,90 @@
   padding-right: env(safe-area-inset-right, 0px);
 }
 
-/* Institutional Quant Terminal Surface & Atmospheric Grid */
+/* Institutional FinTech Canvas, Layered Obsidian Surfaces & Hairline Architecture */
 .tp-canvas {
-  background-color: #f4f7fb;
-  background-image:
-    radial-gradient(ellipse 80% 38% at 50% -8%, rgba(14, 165, 233, 0.08), transparent 70%),
-    linear-gradient(to right, rgba(15, 23, 42, 0.028) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 23, 42, 0.028) 1px, transparent 1px);
-  background-size: 100% 100%, 40px 40px, 40px 40px;
+  background-color: #f4f6fa;
+  background-image: radial-gradient(
+    ellipse 85% 42% at 50% 0%,
+    rgba(37, 99, 235, 0.045),
+    transparent 70%
+  );
 }
 
 .dark .tp-canvas {
-  background-color: #060911;
-  background-image:
-    radial-gradient(ellipse 75% 36% at 50% -10%, rgba(14, 165, 233, 0.11), transparent 70%),
-    radial-gradient(ellipse 40% 24% at 88% 4%, rgba(16, 185, 129, 0.055), transparent 70%),
-    linear-gradient(to right, rgba(148, 163, 184, 0.032) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.032) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+  background-color: #070a0f;
+  background-image: radial-gradient(
+    ellipse 85% 42% at 50% 0%,
+    rgba(37, 99, 235, 0.08),
+    transparent 70%
+  );
 }
 
 .tp-panel {
-  background-color: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  background-color: #ffffff;
+  border: 1px solid #e3e8f1;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
 }
 
 .dark .tp-panel {
-  background-color: rgba(12, 18, 30, 0.92);
-  border: 1px solid rgba(148, 163, 184, 0.11);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.035), 0 8px 24px -16px rgba(0, 0, 0, 0.65);
+  background-color: #0d1219;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.tp-well {
+  background-color: #f8fafc;
+  border: 1px solid #e7ecf4;
+}
+
+.dark .tp-well {
+  background-color: #090d14;
+  border: 1px solid rgba(148, 163, 184, 0.09);
 }
 
 .tp-panel-interactive {
-  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .tp-panel-interactive:hover {
-  border-color: rgba(14, 165, 233, 0.38);
+  border-color: rgba(37, 99, 235, 0.42);
+  background-color: #fbfdff;
 }
 
 .dark .tp-panel-interactive:hover {
-  border-color: rgba(56, 189, 248, 0.34);
-  background-color: rgba(15, 23, 38, 0.96);
+  border-color: rgba(56, 189, 248, 0.35);
+  background-color: #111822;
+}
+
+.tp-btn-primary {
+  background-color: #2563eb;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tp-btn-primary:hover {
+  background-color: #1d4ed8;
+}
+
+.dark .tp-btn-primary {
+  background-color: #2563eb;
+}
+
+.dark .tp-btn-primary:hover {
+  background-color: #3b82f6;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tp-panel-interactive {
+  .tp-panel-interactive,
+  .tp-btn-primary {
     transition: none;
   }
 }
 
-/* Custom sleek scrollbar for high-density data tables */
+/* Crisp low-profile scrollbars for institutional data grids */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -111,10 +157,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.22);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.44);
+  background: rgba(148, 163, 184, 0.42);
 }

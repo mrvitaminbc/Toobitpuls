@@ -52,6 +52,9 @@ export interface OrderBookSnapshot {
   spreadPct: number;
   largestBidWall: OrderBookLevel | null;
   largestAskWall: OrderBookLevel | null;
+  wallPersistencePct?: number;
+  spoofRiskPct?: number;
+  spoofWarning?: boolean;
   updatedAt: number;
 }
 
@@ -210,7 +213,79 @@ export interface BacktestSummary {
   winRatePct: number;
   avgRr: number;
   netReturnPct: number;
+  profitFactor?: number;
+  expectancyR?: number;
+  maxDrawdownPct?: number;
+  outOfSampleWinRatePct?: number;
+  outOfSampleTradesCount?: number;
+  feesAndSlippagePct?: number;
   trades?: BacktestTrade[];
+}
+
+export type BtcMacroRegime =
+  | 'BULL_EXPANSION'
+  | 'BULL_PULLBACK'
+  | 'RANGE_CHOP'
+  | 'BEAR_PULLBACK'
+  | 'BEAR_SELLOFF';
+
+export interface MacroRegimeContext {
+  btcRegime: BtcMacroRegime;
+  btcScore: number;
+  corrWithBtc: number | null;
+  relStrengthVsBtcPct: number | null;
+  btcMacroAligned: boolean;
+}
+
+export type AdaptiveMarketRegime =
+  | 'TRENDING'
+  | 'RANGING_MEAN_REVERT'
+  | 'SQUEEZE_EXPANSION'
+  | 'VOLATILE_EXTREME';
+
+export type LtfTriggerState =
+  | 'CONFIRMED_TRIGGER'
+  | 'WATCH_FORMING'
+  | 'COUNTER_LTF'
+  | 'UNAVAILABLE';
+
+export interface ExecutionTimingContext {
+  closedBarConfirmed: boolean;
+  closedBarDirection: SignalDirection;
+  antiWickBlocked: boolean;
+  wickRejectionRatio: number;
+  ltf15mTrigger: LtfTriggerState;
+  ltf15mScore: number;
+  sweepQualityScore: number;
+}
+
+export type OiPriceQuadrant =
+  | 'NEW_LONG_BUILDUP'
+  | 'SHORT_COVERING_SQUEEZE'
+  | 'NEW_SHORT_BUILDUP'
+  | 'LONG_LIQUIDATION_FLUSH'
+  | 'NEUTRAL';
+
+export interface CrossExchangeDerivativesContext {
+  oiPriceQuadrant: OiPriceQuadrant;
+  binanceOiDeltaPct?: number | null;
+  binanceTopTraderLongRatio?: number | null;
+  bybitBuyRatio?: number | null;
+  okxLongShortRatio?: number | null;
+  crossExchangeConsensusScore?: number | null;
+  referenceSpreadBps?: number | null;
+  sourcesUsed: string[];
+}
+
+export type AlertStage = 'WATCH_FORMING' | 'CONFIRMED_TRIGGER';
+
+export interface SelfCalibrationSummary {
+  adjustedMinConfidence: number;
+  activePenaltyGrades: AlertQualityGrade[];
+  observedExpectancyR: number;
+  gradePenalties: Record<AlertQualityGrade, number>;
+  noteEn: string;
+  noteFa: string;
 }
 
 export interface AnalysisResult {
@@ -227,6 +302,7 @@ export interface AnalysisResult {
   direction: SignalDirection;
   phase: MarketPhase;
   confidence: number; // 0..100
+  calibratedWinProb?: number; // 0..100 out-of-sample anchored confidence
   pumpProbability: number; // 0..100
   dumpProbability: number; // 0..100
   sharpMoveScore: number; // 0..100 readiness for >=20% daily expansion
@@ -237,6 +313,10 @@ export interface AnalysisResult {
   takerBuyRatio: number; // 0..1
   cvdTrend: 'ACCUMULATION' | 'DISTRIBUTION' | 'BALANCED';
   isSqueeze: boolean;
+  adaptiveRegime?: AdaptiveMarketRegime;
+  macroContext?: MacroRegimeContext;
+  executionTiming?: ExecutionTimingContext;
+  derivativesContext?: CrossExchangeDerivativesContext;
   indicators: IndicatorSnapshot;
   patterns: DetectedPattern[];
   mtf: MtfSummary | null;
@@ -302,6 +382,14 @@ export interface ScannerOpportunity {
   smcZone?: 'DISCOUNT' | 'EQUILIBRIUM' | 'PREMIUM';
   riskReward2: number;
   suggestedMaxLeverage: number;
+  adaptiveRegime?: AdaptiveMarketRegime;
+  calibratedWinProb?: number;
+  macroContext?: MacroRegimeContext;
+  executionTiming?: ExecutionTimingContext;
+  derivativesContext?: CrossExchangeDerivativesContext;
+  spoofWarning?: boolean;
+  issuedAt?: number;
+  validUntil?: number;
   summaryEn: string;
   summaryFa: string;
   analyzedAt: number;
@@ -314,7 +402,9 @@ export type SignalCriterionId =
   | 'trendOrSqueeze'
   | 'orderflow'
   | 'vwapMomentum'
-  | 'derivatives';
+  | 'derivatives'
+  | 'btcMacro'
+  | 'executionTiming';
 
 export interface SignalCriterionCheck {
   id: SignalCriterionId;
@@ -369,6 +459,11 @@ export interface AlertEvent {
   expectedWindowFa?: string;
   riskReward1?: number;
   takerBuyPct?: number;
+  alertStage?: AlertStage;
+  ltfTriggerState?: LtfTriggerState;
+  oiPriceQuadrant?: OiPriceQuadrant;
+  btcRegime?: BtcMacroRegime;
+  limitEntryPrice?: number;
   reasonEn: string;
   reasonFa: string;
 }
@@ -384,6 +479,8 @@ export interface ScannerSettings {
   autoLogSignals: boolean;
   autoTrackJournal: boolean;
   autoMoveBreakeven?: boolean;
+  requireConfirmedClose?: boolean;
+  requireBtcMacroAlign?: boolean;
 }
 
 export type JournalStatus = 'OPEN' | 'TP1_HIT' | 'TP2_HIT' | 'TP3_HIT' | 'SL_HIT' | 'CLOSED';
@@ -394,12 +491,16 @@ export interface JournalEntry {
   createdAt: number;
   updatedAt: number;
   closedAt?: number;
+  issuedAt?: number;
+  filledAt?: number;
+  validUntil?: number;
   symbol: string;
   baseAsset: string;
   timeframe: Timeframe;
   direction: 'LONG' | 'SHORT';
   phase: MarketPhase;
   confidence: number;
+  signalPrice?: number;
   entryPrice: number;
   stopLoss: number;
   tp1: number;
@@ -414,6 +515,29 @@ export interface JournalEntry {
   notes: string;
   autoLogged?: boolean;
   movedToBreakeven?: boolean;
+}
+
+export interface PendingWatchSignal {
+  key: string;
+  symbol: string;
+  baseAsset: string;
+  timeframe: Timeframe;
+  direction: 'LONG' | 'SHORT';
+  phase: MarketPhase;
+  confidence: number;
+  issuedAt: number;
+  validUntil: number;
+  issuedPrice: number;
+  optimalEntry: number;
+  stopLoss: number;
+  tp1: number;
+  tp2: number;
+  tp3: number;
+  suggestedMaxLeverage: number;
+  summaryEn: string;
+  summaryFa: string;
+  lastObservedPrice: number;
+  updatedAt: number;
 }
 
 export type WebhookPlatform = 'discord' | 'telegram';
@@ -518,6 +642,7 @@ export interface AlertAccuracySummary {
   avgMfePct: number;
   avgMaePct: number;
   byGrade: GradeAccuracyStat[];
+  calibration?: SelfCalibrationSummary;
 }
 
 export interface LiquidationCluster {

@@ -5,6 +5,7 @@ import type {
   AlertOutcomeStatus,
   AlertQualityGrade,
   GradeAccuracyStat,
+  SelfCalibrationSummary,
 } from '../types/futures';
 import { classifyAlertSide, estimateAlertFallbackMove } from './alerts';
 
@@ -123,7 +124,7 @@ export function computeAlertAccuracySummary(records: AlertOutcomeRecord[]): Aler
     };
   });
 
-  return {
+  const summaryWithoutCal: AlertAccuracySummary = {
     totalTracked: records.length,
     resolvedCount: resolved.length,
     trackingCount: records.length - resolved.length,
@@ -132,5 +133,95 @@ export function computeAlertAccuracySummary(records: AlertOutcomeRecord[]): Aler
     avgMfePct,
     avgMaePct,
     byGrade,
+  };
+
+  return {
+    ...summaryWithoutCal,
+    calibration: computeSelfCalibrationSummary(records, summaryWithoutCal),
+  };
+}
+
+export function computeSelfCalibrationSummary(
+  records: AlertOutcomeRecord[],
+  precomputed?: AlertAccuracySummary,
+): SelfCalibrationSummary {
+  const grades: AlertQualityGrade[] = ['A+', 'A', 'B'];
+  const recentResolved = records
+    .filter((r) => r.status !== 'TRACKING')
+    .slice(-30);
+
+  const gradePenalties: Record<AlertQualityGrade, number> = {
+    'A+': 0,
+    A: 0,
+    B: 0,
+  };
+  const activePenaltyGrades: AlertQualityGrade[] = [];
+
+  for (const grade of grades) {
+    const gRows = recentResolved.filter((r) => r.qualityGrade === grade);
+    if (gRows.length >= 4) {
+      const gWins = gRows.filter((r) => r.status === 'HIT_TARGET' || r.status === 'EXPIRED_PROFIT').length;
+      const gWinRate = (gWins / gRows.length) * 100;
+      if (gWinRate < 45) {
+        activePenaltyGrades.push(grade);
+        gradePenalties[grade] = gWinRate < 30 ? 8 : 5;
+      }
+    }
+  }
+
+  let rSum = 0;
+  for (const r of recentResolved) {
+    const isWin = r.status === 'HIT_TARGET' || r.status === 'EXPIRED_PROFIT';
+    const riskDenom = Math.max(1.0, r.maePct > 0.4 ? r.maePct : 2.0);
+    if (isWin) {
+      rSum += Math.min(3.5, Math.max(0.6, r.mfePct / riskDenom));
+    } else {
+      rSum -= 1.0;
+    }
+  }
+  const observedExpectancyR =
+    recentResolved.length > 0 ? Number((rSum / recentResolved.length).toFixed(2)) : 0;
+
+  const overallResolved = precomputed?.resolvedCount ?? recentResolved.length;
+  const overallWinRate =
+    precomputed?.overallWinRatePct ??
+    (recentResolved.length > 0
+      ? Math.round(
+          (recentResolved.filter((r) => r.status === 'HIT_TARGET' || r.status === 'EXPIRED_PROFIT').length /
+            recentResolved.length) *
+            100,
+        )
+      : 0);
+
+  let adjustedMinConfidence = 64;
+  if (overallResolved >= 6 && overallWinRate < 38) {
+    adjustedMinConfidence = 70;
+  } else if (overallResolved >= 6 && overallWinRate < 48) {
+    adjustedMinConfidence = 68;
+  } else if (overallResolved >= 8 && overallWinRate >= 72 && observedExpectancyR >= 0.4) {
+    adjustedMinConfidence = 62;
+  }
+
+  let noteEn = 'Baseline institutional calibration active (min confidence 64%).';
+  let noteFa = 'کالیبراسیون پایه نهادی فعال است (حداقل اطمینان ۶۴٪).';
+
+  if (overallResolved < 4) {
+    noteEn = 'Collecting resolved alert outcomes (4+ needed for adaptive calibration).';
+    noteFa = 'در حال جمع‌آوری نتایج هشدارها (حداقل ۴ نتیجه بسته برای خود-کالیبراسیون لازم است).';
+  } else if (activePenaltyGrades.length > 0 || adjustedMinConfidence > 64) {
+    noteEn = `Strict tightening active: min confidence raised to ${adjustedMinConfidence}%${activePenaltyGrades.length > 0 ? `, penalized grades: ${activePenaltyGrades.join(', ')}` : ''}.`;
+    noteFa = `سخت‌گیری خودکار فعال: حداقل اطمینان به ${adjustedMinConfidence}٪ افزایش یافت${activePenaltyGrades.length > 0 ? ` (جریمه روی گریدهای ${activePenaltyGrades.join('، ')})` : ''}.`;
+  } else if (adjustedMinConfidence < 64) {
+    noteEn = `Strong realized expectancy (${observedExpectancyR >= 0 ? '+' : ''}${observedExpectancyR}R, ${overallWinRate}% WR) — calibration unlocked to ${adjustedMinConfidence}%.`;
+    noteFa = `نرخ برد و بازدهی مطلوب (${overallWinRate}٪ · ${observedExpectancyR >= 0 ? '+' : ''}${observedExpectancyR}R) — آستانه روی ${adjustedMinConfidence}٪ تنظیم شد.`;
+  }
+
+  return {
+    adjustedMinConfidence,
+    activePenaltyGrades,
+    observedExpectancyR,
+    gradePenalties,
+    noteEn,
+    noteFa,
   };
 }

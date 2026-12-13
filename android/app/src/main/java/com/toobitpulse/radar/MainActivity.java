@@ -15,7 +15,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
-    private static final int DARK_BAR_COLOR = Color.parseColor("#090D16");
+    private static final int DARK_BAR_COLOR = Color.parseColor("#090C10");
     private static final int LIGHT_BAR_COLOR = Color.parseColor("#FFFFFF");
 
     @Override
